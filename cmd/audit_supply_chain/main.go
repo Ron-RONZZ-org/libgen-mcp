@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -395,15 +396,20 @@ func audit(root string) ([]string, error) {
 		findings = append(findings, checkWorkflowJobs(label, doc, root)...)
 	}
 
+	// The fork intentionally carries no Dependabot configuration, so a missing
+	// file is skipped rather than reported. When the file is present, every
+	// ecosystem in it is still held to an explicit cooldown.
 	dependabot, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(dependabotFile)))
-	if err != nil {
+	switch {
+	case err == nil:
+		var dependabotDoc map[string]any
+		if unmarshalErr := yaml.Unmarshal(dependabot, &dependabotDoc); unmarshalErr != nil {
+			return nil, fmt.Errorf("%s: %w", dependabotFile, unmarshalErr)
+		}
+		findings = append(findings, checkDependabot(dependabotDoc)...)
+	case !errors.Is(err, os.ErrNotExist):
 		return nil, err
 	}
-	var dependabotDoc map[string]any
-	if unmarshalErr := yaml.Unmarshal(dependabot, &dependabotDoc); unmarshalErr != nil {
-		return nil, fmt.Errorf("%s: %w", dependabotFile, unmarshalErr)
-	}
-	findings = append(findings, checkDependabot(dependabotDoc)...)
 
 	version, err := os.ReadFile(filepath.Join(root, "VERSION"))
 	if err != nil {
@@ -448,7 +454,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "\n%d supply-chain finding(s)\n", len(findings))
 		return 1
 	}
-	fmt.Fprintln(stdout, "supply chain: every action pinned, every credentialed job free of run-time-resolved code, cooldowns stated, security policy current")
+	fmt.Fprintln(stdout, "supply chain: every action pinned, every credentialed job free of run-time-resolved code, cooldowns stated when configured, security policy current")
 	return 0
 }
 

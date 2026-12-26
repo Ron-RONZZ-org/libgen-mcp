@@ -644,7 +644,7 @@ elf-standalone: ## Fail unless DIST (default dist/) holds ELF_EXPECT linux ELF f
 check-elf-standalone: ## Exercise the standalone-ELF check against PIE and static fixture builds (needs go)
 	python3 -m unittest discover -s scripts -p 'check_elf_standalone_test.py'
 
-check-supply-chain: ## Every action pinned, no run-time-resolved code in a credentialed job, cooldowns stated
+check-supply-chain: ## Every action pinned, no run-time-resolved code in a credentialed job, dependabot cooldowns (when configured) stated
 	go run ./cmd/audit_supply_chain/
 
 # The squash merge makes the description the commit message on main, so this is

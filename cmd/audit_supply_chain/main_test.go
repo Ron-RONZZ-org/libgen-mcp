@@ -276,3 +276,30 @@ func TestRunReportsFindingsOnStdoutAndExitsNonZero(t *testing.T) {
 		t.Errorf("the finding is not on stdout: %q", stdout.String())
 	}
 }
+
+// TestMissingDependabotConfigIsSkipped pins the fork's intentional omission:
+// a repository carrying no .github/dependabot.yml has no cooldown to audit,
+// while the rest of the audit still runs.
+func TestMissingDependabotConfigIsSkipped(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".github", "workflows"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		".github/workflows/w.yml": "jobs:\n  a:\n    steps:\n      - run: echo ok\n",
+		"VERSION":                 "2.0.0\n",
+		"SECURITY.md":             "## Supported versions\n\n| Version | Supported |\n| --- | --- |\n| Latest release | Yes |\n",
+	}
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	findings, err := audit(dir)
+	if err != nil {
+		t.Fatalf("audit() without dependabot.yml error = %v", err)
+	}
+	if len(findings) != 0 {
+		t.Errorf("audit() without dependabot.yml = %v, want no findings", findings)
+	}
+}

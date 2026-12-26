@@ -13,8 +13,10 @@
 //     those blocks invoke — and a tool such a job downloads is pinned to an
 //     exact version, because SHA-pinning the action that fetches a binary does
 //     not pin the binary.
-//  3. Dependabot states a cooldown on every ecosystem instead of inheriting a
-//     platform default that GitHub can change under us.
+//  3. When .github/dependabot.yml is present, every ecosystem in it states a
+//     cooldown instead of inheriting a platform default that GitHub can change
+//     under us. A repository that intentionally omits the file (this fork does)
+//     is not required to carry one.
 //  4. SECURITY.md carries a supported-versions table, and no row in it marks a
 //     superseded major as supported.
 //

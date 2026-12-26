@@ -22,6 +22,9 @@ This repository is the ronzz.ORG fork of
   when the first response byte commits (`cmd/server/sse.go`). A long stateless
   `search`/`download` that writes nothing until it finishes would otherwise have
   its connection severed by the 60 s deadline.
+- **Metrics wrapper unwraps.** `internal/mcpotel`'s `statusRecorder` gained an
+  `Unwrap` so `http.NewResponseController` reaches the real connection and the
+  endpoint's deadline clearing actually works.
 - **`LIBGEN_MCP_MIRRORS`** (comma-separated) adds operator-chosen libgen mirrors
   tried after `LIBGEN_MIRROR` and before the discovered list
   (`internal/config`, `internal/mirrors`). Used by book-search to keep known

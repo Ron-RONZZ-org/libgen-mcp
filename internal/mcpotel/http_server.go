@@ -211,6 +211,12 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 	return r.ResponseWriter.Write(b)
 }
 
+// Unwrap exposes the underlying writer to http.NewResponseController, so the
+// deadline controls and flushes an inner handler sets reach the real
+// connection instead of stopping at this wrapper. Without it a long tool call
+// on the streamable-HTTP endpoint cannot clear the listener's WriteTimeout.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
 // Flush forwards to the underlying writer when it supports flushing.
 //
 // Not optional here. This server's default HTTP mode answers with

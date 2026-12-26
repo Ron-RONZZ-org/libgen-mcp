@@ -296,3 +296,15 @@ func TestStatusRecorderForwardsFlush(t *testing.T) {
 		t.Errorf("status = %d after a flush, want the committed 200", recorder.status)
 	}
 }
+
+// TestStatusRecorderUnwrapsToTheRealWriter pins that the metrics wrapper does
+// not block http.NewResponseController: the MCP endpoint clears the listener's
+// write deadline through it, and a wrapper with no Unwrap makes that call fail
+// silently.
+func TestStatusRecorderUnwrapsToTheRealWriter(t *testing.T) {
+	inner := httptest.NewRecorder()
+	rec := &statusRecorder{ResponseWriter: inner, status: http.StatusOK}
+	if rec.Unwrap() != inner {
+		t.Error("statusRecorder.Unwrap() did not return the wrapped writer")
+	}
+}

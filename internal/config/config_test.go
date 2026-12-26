@@ -22,6 +22,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Mirror != "" {
 		t.Errorf("Mirror = %q, want empty", cfg.Mirror)
 	}
+	if cfg.Mirrors != nil {
+		t.Errorf("Mirrors = %v, want nil", cfg.Mirrors)
+	}
 	if filepath.Base(cfg.DownloadDir) != "Downloads" {
 		t.Errorf("DownloadDir = %q, want ~/Downloads", cfg.DownloadDir)
 	}
@@ -49,6 +52,24 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if cfg.Timeout != 5*time.Second {
 		t.Errorf("Timeout = %v, want 5s", cfg.Timeout)
+	}
+}
+
+// TestLoadMirrorsList verifies LIBGEN_MCP_MIRRORS is split on commas, trimmed,
+// stripped of trailing slashes and empty entries, and reported by OperatorHosts.
+func TestLoadMirrorsList(t *testing.T) {
+	t.Setenv("LIBGEN_MCP_DOWNLOAD_DIR", t.TempDir())
+	t.Setenv("LIBGEN_MCP_MIRRORS", " https://libgen.is/ , https://libgen.st ,, https://libgen.rs/ ")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	want := []string{"https://libgen.is", "https://libgen.st", "https://libgen.rs"}
+	if !reflect.DeepEqual(cfg.Mirrors, want) {
+		t.Errorf("Mirrors = %v, want %v", cfg.Mirrors, want)
+	}
+	if got := cfg.OperatorHosts(); len(got) < len(want) || !reflect.DeepEqual(got[:len(want)], want) {
+		t.Errorf("OperatorHosts() = %v, want it to start with %v", got, want)
 	}
 }
 
@@ -675,6 +696,9 @@ func TestValidateInvalid(t *testing.T) {
 		{"BadMirrorScheme", func(c *Config) { c.Mirror = "ftp://x" }},
 		{"BadMirrorNoHost", func(c *Config) { c.Mirror = "https://" }},
 		{"MirrorUnparseable", func(c *Config) { c.Mirror = "://nope" }},
+		{"BadMirrorsScheme", func(c *Config) { c.Mirrors = []string{"https://libgen.st", "ftp://x"} }},
+		{"BadMirrorsNoHost", func(c *Config) { c.Mirrors = []string{"https://"} }},
+		{"MirrorsUnparseable", func(c *Config) { c.Mirrors = []string{"://nope"} }},
 		{"ReadMaxCharsTooLow", func(c *Config) { c.ReadMaxChars = 499 }},
 		{"ReadMaxCharsTooHigh", func(c *Config) { c.ReadMaxChars = 200001 }},
 		{"ReadDefaultPagesTooLow", func(c *Config) { c.ReadDefaultPages = 0 }},
@@ -1100,9 +1124,10 @@ func TestResolveServerFetch(t *testing.T) {
 func TestOperatorHostsReportsOnlyWhatWasConfigured(t *testing.T) {
 	cfg := &Config{
 		Mirror:      "https://mirror.example.test",
+		Mirrors:     []string{"https://libgen.st", "https://libgen.is"},
 		ScihubHosts: []string{"sci-hub.ee", "sci-hub.se"},
 	}
-	want := []string{"https://mirror.example.test", "sci-hub.ee", "sci-hub.se"}
+	want := []string{"https://mirror.example.test", "https://libgen.st", "https://libgen.is", "sci-hub.ee", "sci-hub.se"}
 	if got := cfg.OperatorHosts(); !reflect.DeepEqual(got, want) {
 		t.Errorf("OperatorHosts() = %v, want %v", got, want)
 	}

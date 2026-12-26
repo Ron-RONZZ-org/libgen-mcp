@@ -1,0 +1,38 @@
+# ronzz fork notes
+
+This repository is the ronzz.ORG fork of
+[`jmrplens/libgen-mcp`](https://github.com/jmrplens/libgen-mcp).
+
+- **Source of truth:** `forgejo.ronzz.org/ronzz-org/libgen-mcp`
+- **Mirror (CI):** `github.com/Ron-RONZZ-org/libgen-mcp`
+- **Container:** `ghcr.io/ron-ronzz-org/libgen-mcp:sha-<short>` (linux/arm64)
+- **Service:** `book-search` on ronzz-linux-server-2 (new compose network
+  `openwebui_books-net`, mounts `/opt/openwebui/papers:/downloads`).
+
+## Differences from upstream
+
+- **HTTP saves when fetch is explicitly enabled.** Upstream treats every HTTP
+  listener as link-only and ignores `LIBGEN_MCP_SERVER_FETCH=1` for the download
+  contract (`cmd/server/main.go`, `tools.WithRemoteDownloads`). Here an explicit
+  `LIBGEN_MCP_SERVER_FETCH=1` selects the saving contract even on `--http`, so the
+  container writes `/downloads/...` paths the wiki writer accepts as `accessFile`.
+  With the variable unset an HTTP deployment remains link-only, as upstream.
+- **`LIBGEN_MCP_MIRRORS`** (comma-separated) adds operator-chosen libgen mirrors
+  tried after `LIBGEN_MIRROR` and before the discovered list
+  (`internal/config`, `internal/mirrors`). Used by book-search to keep known
+  LibGen mirror hosts in the rotation on this host.
+- **CI:** `.github/workflows` keeps only `image.yml` — arm64 build, binary + HTTP
+  boot smokes, and `mcp-deploy book-search` auto-deploy. Upstream's CI/release
+  workflows were removed from the fork.
+
+## Updating from upstream
+
+```bash
+git remote add upstream https://github.com/jmrplens/libgen-mcp.git  # once
+git fetch upstream
+git merge upstream/main
+```
+
+Keep the HTTP-save change and `LIBGEN_MCP_MIRRORS` on top; resolve conflicts in
+`cmd/server/main.go`, `internal/config/config.go`, `internal/mirrors/mirrors.go`
+and their tests.

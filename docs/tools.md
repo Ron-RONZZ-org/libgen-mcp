@@ -523,7 +523,8 @@ link is the only way a remote server can deliver a multi-megabyte file. See
 
 A link is also all `download` returns when `LIBGEN_MCP_SERVER_FETCH` is off, even on a local
 server — see [read is not on every deployment](#read-is-not-on-every-deployment) for what that
-setting is and why a remote deployment defaults to it.
+setting is and why a remote deployment defaults to it. An HTTP deployment with an explicit
+`LIBGEN_MCP_SERVER_FETCH=1` fetches and saves files to the server's disk instead.
 
 ### Interactive prompts (elicitation)
 

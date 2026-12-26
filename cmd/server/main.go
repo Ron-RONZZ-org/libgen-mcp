@@ -1088,6 +1088,13 @@ func newRegisteredServer(cfg *config.Config, listenAddr string, records *clientR
 	// record exists to prevent.
 	remote := listenAddr != "" || cfg.RemoteDownloads
 	serverFetch := cfg.ResolveServerFetch(remote)
+	// A remote deployment is link-only by default because its disk is not the
+	// caller's. An explicit LIBGEN_MCP_SERVER_FETCH=1 opts the server into
+	// fetching and saving files on its own disk (the ronzz.ORG container shares
+	// /downloads with the wiki writer), so that deployment keeps the saving
+	// contract over HTTP instead of returning links the caller cannot use.
+	explicitFetch := cfg.ServerFetch != nil && *cfg.ServerFetch
+	remoteLinkOnly := remote && !explicitFetch
 
 	mgr, err := mirrors.NewManager(cfg)
 	if err != nil {
@@ -1104,14 +1111,16 @@ func newRegisteredServer(cfg *config.Config, listenAddr string, records *clientR
 	if records != nil {
 		slog.Info("in-flight ceiling on download and read", "ceiling", ceiling.describe())
 	}
-	server := newMCPServer(serverInstructions(serverFetch, remote || !serverFetch), records, ceiling,
+	server := newMCPServer(serverInstructions(serverFetch, remoteLinkOnly || !serverFetch), records, ceiling,
 		spanOptions(listenAddr, identity))
 	// When the server can't write to the client's disk, the download tool returns a
-	// link to fetch instead of saving a file. That's the case in HTTP mode, and also
-	// for a hosted stdio deployment (e.g. behind mcp-proxy) that opts in via
-	// LIBGEN_MCP_REMOTE_DOWNLOADS, since its filesystem is unreachable/ephemeral too.
+	// link to fetch instead of saving a file. That's the case in HTTP mode without
+	// an explicit server-fetch opt-in, and also for a hosted stdio deployment
+	// (e.g. behind mcp-proxy) that opts in via LIBGEN_MCP_REMOTE_DOWNLOADS, since
+	// its filesystem is unreachable/ephemeral too. An HTTP deployment with
+	// LIBGEN_MCP_SERVER_FETCH=1 saves to its own disk instead.
 	var regOpts []tools.RegisterOption
-	if remote {
+	if remoteLinkOnly {
 		regOpts = append(regOpts, tools.WithRemoteDownloads())
 	}
 	// Fetching off drops read from the surface entirely and puts download in

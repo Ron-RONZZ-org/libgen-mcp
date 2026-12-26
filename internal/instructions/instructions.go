@@ -63,9 +63,10 @@ const (
 // tool exists to save.
 //
 // linkOnly is the download tool's contract, which is a separate question: a
-// remote deployment with fetching enabled still serves read and still only
-// ever returns links. Not fetching implies link-only. The reverse does not
-// hold.
+// remote deployment normally returns links only, but an operator who explicitly
+// enables fetching (LIBGEN_MCP_SERVER_FETCH=1, ronzz.ORG) saves files on the
+// server's own disk and is rendered as a saving deployment. Not fetching implies
+// link-only. The reverse does not hold.
 func Render(serverFetch, linkOnly bool) string {
 	download := stepDownload
 	if linkOnly {

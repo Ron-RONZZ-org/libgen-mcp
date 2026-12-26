@@ -1,0 +1,104 @@
+name: Image (arm64)
+
+# Builds the linux/arm64 container used by book-search (llm.ronzz.org and
+# opencode) and publishes it to ghcr.io/ron-ronzz-org/libgen-mcp. Tag =
+# sha-<7>. The fork's source of truth is forgejo.ronzz.org/ronzz-org/libgen-mcp;
+# this GitHub repo is the mirror that runs CI.
+
+on:
+  push:
+    branches: [main, ronzz/deploy]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tag
+        id: tag
+        run: echo "value=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push linux/arm64
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: true
+          tags: ghcr.io/ron-ronzz-org/libgen-mcp:${{ steps.tag.outputs.value }}
+
+      - name: Smoke — binary runs on arm64
+        run: |
+          docker run --rm --platform linux/arm64 \
+            "ghcr.io/ron-ronzz-org/libgen-mcp:${{ steps.tag.outputs.value }}" --version
+
+      - name: Smoke — streamable-http boot and health
+        run: |
+          IMAGE="ghcr.io/ron-ronzz-org/libgen-mcp:${{ steps.tag.outputs.value }}"
+          docker run -d --name bs-smoke --platform linux/arm64 \
+            -p 18080:8080 \
+            -e LIBGEN_MCP_SERVER_FETCH=1 \
+            -e LIBGEN_MCP_CONFIRM_DOWNLOADS=false \
+            "$IMAGE" \
+            --transport auto --http 0.0.0.0:8080 --http-path /mcp \
+            --public-url http://127.0.0.1:18080
+          ok=0
+          for i in $(seq 1 90); do
+            if docker exec bs-smoke libgen-mcp --healthcheck 2>/dev/null; then
+              ok=1
+              break
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' bs-smoke 2>/dev/null)" != "true" ]; then
+              break
+            fi
+            sleep 1
+          done
+          echo "--- logs ---"
+          docker logs bs-smoke 2>&1 | tail -20 || true
+          curl -fsS http://127.0.0.1:18080/mcp/health && echo || true
+          docker rm -f bs-smoke >/dev/null
+          test "$ok" = "1"
+
+  # Deploy the image published above to ronzz-linux-server-2.
+  #
+  # Same forced-command deploy key and allowlist as the other ronzz.ORG MCP
+  # services (/etc/mcp-deploy/services.conf: group book-search).
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && vars.MCP_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to ronzz-linux-server-2
+        env:
+          DEPLOY_HOST: ${{ vars.MCP_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.MCP_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.MCP_DEPLOY_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          IMAGE_TAG="sha-${GITHUB_SHA::7}"
+          printf '%s\n' "$DEPLOY_KEY" > /tmp/deploy_key
+          chmod 600 /tmp/deploy_key
+          mkdir -p ~/.ssh && ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+          ssh -i /tmp/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "mcp-deploy book-search ${IMAGE_TAG}"
+          rm -f /tmp/deploy_key

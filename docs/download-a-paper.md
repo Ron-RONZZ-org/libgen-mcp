@@ -194,8 +194,9 @@ returns the same link for one call with `resolve_only: true`, and for every call
 there, because returning a page of text means fetching the whole file over an egress address
 that every user of the deployment shares. A client connected to such a server sees three
 tools, not four. Fetch the link and read the file locally instead. An operator whose egress
-is not shared can set `LIBGEN_MCP_SERVER_FETCH=1` to restore `read`, which on a remote
-server takes the `doi` but not a `path`. See
+is not shared can set `LIBGEN_MCP_SERVER_FETCH=1` to restore `read`; with an explicit value
+on an HTTP deployment, `download` also saves files to the server's own disk instead of
+returning links (ronzz.ORG `book-search`). See
 [Configuration](configuration.md#libgen_mcp_server_fetch).
 
 ## Frequently asked questions

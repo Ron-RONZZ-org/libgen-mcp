@@ -193,7 +193,8 @@ Read it off your own deployment, as the table in
 [A TCP listener behind a proxy](http-server-mode.md#a-tcp-listener-behind-a-proxy) describes.
 
 `LIBGEN_MCP_SERVER_FETCH=1` is what puts `read` on the surface and lets the server fetch file
-bodies over its own egress. Leave it out and the deployment serves three tools, which is the
+bodies over its own egress; on an HTTP deployment that explicit setting also makes `download`
+save to `LIBGEN_MCP_DOWNLOAD_DIR` instead of returning links. Leave it out and the deployment serves three tools, which is the
 default for a reason: a hosted server's address is shared by every user, and a mirror that
 throttles it for one caller's transfers throttles it for all of them.
 

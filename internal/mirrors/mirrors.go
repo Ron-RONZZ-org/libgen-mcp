@@ -145,7 +145,10 @@ type Manager struct {
 	SourceURL string
 	CachePath string
 	Preferred string
-	HTTP      *http.Client
+	// Operator holds LIBGEN_MCP_MIRRORS: operator-chosen mirrors tried after
+	// Preferred and before the discovered list.
+	Operator []string
+	HTTP     *http.Client
 
 	// family selects which mirror family this manager discovers. A zero value
 	// means the libgen family (see resolveFamily), so a Manager built by setting
@@ -211,13 +214,18 @@ func NewManagerFor(f Family, cfg *config.Config) (*Manager, error) {
 		return nil, fmt.Errorf("resolving cache dir: %w", err)
 	}
 	preferred := f.Preferred
-	if f.Name == LibgenFamily.Name && cfg.Mirror != "" {
-		preferred = cfg.Mirror
+	operator := []string(nil)
+	if f.Name == LibgenFamily.Name {
+		if cfg.Mirror != "" {
+			preferred = cfg.Mirror
+		}
+		operator = slices.Clone(cfg.Mirrors)
 	}
 	return &Manager{
 		SourceURL: f.SourceURL,
 		CachePath: filepath.Join(cacheDir, "libgen-mcp", f.CacheFile),
 		Preferred: preferred,
+		Operator:  operator,
 		// Discovery fetches the catalog page and probes the mirrors it lists. The
 		// page is an operator-named destination; what it lists is not, which is
 		// the distinction the policy carries.
@@ -239,7 +247,7 @@ func (m *Manager) Mirrors(ctx context.Context) []string {
 	defer m.mu.Unlock()
 	if m.cached == nil || m.cachedFromFallback || time.Since(m.cachedAt) >= cacheTTL {
 		list, fromFallback := m.load(ctx)
-		m.cached = orderPreferred(list, m.Preferred)
+		m.cached = orderMirrors(m.Preferred, m.Operator, list)
 		m.cachedAt = time.Now()
 		m.cachedFromFallback = fromFallback
 	}
@@ -344,11 +352,28 @@ func warnUnwritableCache(dir string, err error) {
 }
 
 func orderPreferred(list []string, preferred string) []string {
-	out := []string{preferred}
-	for _, u := range list {
-		if u != preferred {
-			out = append(out, u)
+	return orderMirrors(preferred, nil, list)
+}
+
+// orderMirrors builds the ordered, deduplicated mirror list: preferred first,
+// then the operator's LIBGEN_MCP_MIRRORS entries in order, then the discovered
+// (or fallback) list.
+func orderMirrors(preferred string, operator, list []string) []string {
+	out := make([]string, 0, 1+len(operator)+len(list))
+	seen := make(map[string]bool, 1+len(operator)+len(list))
+	add := func(u string) {
+		if u == "" || seen[u] {
+			return
 		}
+		seen[u] = true
+		out = append(out, u)
+	}
+	add(preferred)
+	for _, u := range operator {
+		add(u)
+	}
+	for _, u := range list {
+		add(u)
 	}
 	return out
 }

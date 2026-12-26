@@ -75,6 +75,55 @@ func TestOrderPreferred(t *testing.T) {
 	}
 }
 
+// TestOrderMirrors checks the ordering and deduplication of preferred,
+// operator (LIBGEN_MCP_MIRRORS) and discovered entries.
+func TestOrderMirrors(t *testing.T) {
+	got := orderMirrors(
+		"https://libgen.li",
+		[]string{"https://libgen.is", "https://libgen.li", "https://libgen.st"},
+		[]string{"https://libgen.li", "https://libgen.vg", "https://libgen.st"},
+	)
+	want := []string{
+		"https://libgen.li",
+		"https://libgen.is",
+		"https://libgen.st",
+		"https://libgen.vg",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("orderMirrors() = %v, want %v", got, want)
+	}
+}
+
+// TestManagerPutsOperatorMirrorsBeforeDiscovered verifies that LIBGEN_MCP_MIRRORS
+// entries are tried after the preferred mirror and before the discovered list.
+func TestManagerPutsOperatorMirrorsBeforeDiscovered(t *testing.T) {
+	page, _ := os.ReadFile("testdata/shadowlibraries.html")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(page)
+	}))
+	defer srv.Close()
+	m := &Manager{
+		SourceURL: srv.URL,
+		CachePath: filepath.Join(t.TempDir(), "mirrors.json"),
+		Preferred: "https://libgen.la",
+		Operator:  []string{"https://libgen.is", "https://libgen.st"},
+		HTTP:      srv.Client(),
+	}
+	got := m.Mirrors(context.Background())
+	want := []string{
+		"https://libgen.la",
+		"https://libgen.is",
+		"https://libgen.st",
+		"https://libgen.li",
+		"https://libgen.vg",
+		"https://libgen.bz",
+		"https://libgen.gl",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Mirrors() = %v, want %v", got, want)
+	}
+}
+
 // TestManagerFetchesAndCaches verifies ManagerFetchesAndCaches.
 func TestManagerFetchesAndCaches(t *testing.T) {
 	page, _ := os.ReadFile("testdata/shadowlibraries.html")
@@ -228,6 +277,28 @@ func TestNewManager(t *testing.T) {
 	}
 	if def.Preferred != DefaultPreferred {
 		t.Errorf("Preferred = %q, want DefaultPreferred %q", def.Preferred, DefaultPreferred)
+	}
+
+	withOperator, err := NewManager(&config.Config{
+		Timeout: 5 * time.Second,
+		Mirrors: []string{"https://libgen.is", "https://libgen.st"},
+	})
+	if err != nil {
+		t.Fatalf("NewManager() with Mirrors error = %v", err)
+	}
+	if want := []string{"https://libgen.is", "https://libgen.st"}; !reflect.DeepEqual(withOperator.Operator, want) {
+		t.Errorf("Operator = %v, want %v", withOperator.Operator, want)
+	}
+
+	annas, err := NewManagerFor(AnnasFamily, &config.Config{
+		Timeout: time.Second,
+		Mirrors: []string{"https://libgen.is"},
+	})
+	if err != nil {
+		t.Fatalf("NewManagerFor(annas) error = %v", err)
+	}
+	if len(annas.Operator) != 0 {
+		t.Errorf("Anna's manager Operator = %v, want none (LIBGEN_MCP_MIRRORS is a libgen setting)", annas.Operator)
 	}
 }
 

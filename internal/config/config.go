@@ -38,8 +38,9 @@ const (
 
 // Config groups the server configuration read from the environment.
 type Config struct {
-	Mirror      string // LIBGEN_MIRROR: mirror tried first, e.g. https://libgen.li
-	DownloadDir string // LIBGEN_MCP_DOWNLOAD_DIR: download destination
+	Mirror      string   // LIBGEN_MIRROR: mirror tried first, e.g. https://libgen.li
+	Mirrors     []string // LIBGEN_MCP_MIRRORS: operator mirrors tried after Mirror, before discovered
+	DownloadDir string   // LIBGEN_MCP_DOWNLOAD_DIR: download destination
 	// Timeout is the deadline for ONE HTTP request that asks a question — a catalog
 	// search, a details lookup, a mirror health probe, a single hop made by a
 	// download source. LIBGEN_MCP_TIMEOUT, a Go duration.
@@ -467,6 +468,7 @@ func Load() (*Config, error) {
 	// not go through Getenv: it is the mirror family's own convention, not a
 	// name this server invented. See EnvPrefix.
 	cfg.Mirror = strings.TrimRight(os.Getenv("LIBGEN_MIRROR"), "/")
+	cfg.Mirrors = parseMirrorList(Getenv("MIRRORS"))
 	loadStringVars(cfg)
 	if dir := Getenv("DOWNLOAD_DIR"); dir != "" {
 		cfg.DownloadDir = dir
@@ -816,6 +818,9 @@ func (c *Config) Validate() error {
 	if err := validateMirror(c.Mirror); err != nil {
 		return err
 	}
+	if err := validateMirrors(c.Mirrors); err != nil {
+		return err
+	}
 	return validateDownloadDir(c.DownloadDir)
 }
 
@@ -1051,11 +1056,48 @@ func (c *Config) SourceEnabled(name string) bool {
 // them to bare hostnames is netguard's job, so the two cannot disagree about
 // what a host is.
 func (c *Config) OperatorHosts() []string {
-	hosts := make([]string, 0, 1+len(c.ScihubHosts))
+	hosts := make([]string, 0, 1+len(c.Mirrors)+len(c.ScihubHosts))
 	if strings.TrimSpace(c.Mirror) != "" {
 		hosts = append(hosts, c.Mirror)
 	}
+	hosts = append(hosts, c.Mirrors...)
 	return append(hosts, c.ScihubHosts...)
+}
+
+// parseMirrorList splits LIBGEN_MCP_MIRRORS on commas, trimming whitespace and
+// trailing slashes from each entry. Empty entries are dropped; a list of only
+// separators is the unset value.
+func parseMirrorList(v string) []string {
+	parts := strings.Split(v, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		m := strings.TrimRight(strings.TrimSpace(p), "/")
+		if m != "" {
+			out = append(out, m)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// validateMirrors checks every entry of LIBGEN_MCP_MIRRORS the same way as
+// LIBGEN_MIRROR: an http/https URL with a host.
+func validateMirrors(mirrors []string) error {
+	for _, mirror := range mirrors {
+		u, err := url.Parse(mirror)
+		if err != nil {
+			return fmt.Errorf("LIBGEN_MCP_MIRRORS entry is not a valid URL: %w", err)
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return fmt.Errorf("LIBGEN_MCP_MIRRORS entry must use http or https, got scheme %q", u.Scheme)
+		}
+		if u.Host == "" {
+			return fmt.Errorf("LIBGEN_MCP_MIRRORS entry must include a host: %q", mirror)
+		}
+	}
+	return nil
 }
 
 // validateMirror checks that a non-empty mirror is an http/https URL with a host.

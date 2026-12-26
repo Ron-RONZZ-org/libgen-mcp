@@ -1789,6 +1789,30 @@ func TestMainWithExitRejectsAnUnmountablePath(t *testing.T) {
 // handshake Instructions a connecting model receives.
 func registeredSurface(t *testing.T, httpAddr string) (names []string, instructions string) {
 	t.Helper()
+	tools := registeredTools(t, httpAddr)
+	names = make([]string, 0, len(tools))
+	for _, tl := range tools {
+		names = append(names, tl.Name)
+	}
+	return names, registeredInstructions(t, httpAddr)
+}
+
+// registeredTools connects an in-memory client to the server newRegisteredServer
+// builds for httpAddr and returns its advertised tools (names and descriptions).
+func registeredTools(t *testing.T, httpAddr string) []*mcp.Tool {
+	t.Helper()
+	_, tools, _ := connectRegistered(t, httpAddr)
+	return tools
+}
+
+func registeredInstructions(t *testing.T, httpAddr string) string {
+	t.Helper()
+	_, _, instructions := connectRegistered(t, httpAddr)
+	return instructions
+}
+
+func connectRegistered(t *testing.T, httpAddr string) (*mcp.ClientSession, []*mcp.Tool, string) {
+	t.Helper()
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatalf("config.Load() error = %v", err)
@@ -1810,13 +1834,14 @@ func registeredSurface(t *testing.T, httpAddr string) (names []string, instructi
 	}
 	t.Cleanup(func() { _ = session.Close() })
 
+	var tools []*mcp.Tool
 	for tl, tErr := range session.Tools(t.Context(), nil) {
 		if tErr != nil {
 			t.Fatalf("list tools: %v", tErr)
 		}
-		names = append(names, tl.Name)
+		tools = append(tools, tl)
 	}
-	return names, session.InitializeResult().Instructions
+	return session, tools, session.InitializeResult().Instructions
 }
 
 // hasTool reports whether the surface advertises the named tool.
@@ -1878,6 +1903,39 @@ func TestRemoteDeploymentServesReadWhenFetchAllowed(t *testing.T) {
 	assertInstructionsMatchSurface(t, names, instructions)
 }
 
+// TestRemoteDeploymentSavesWhenFetchExplicitlyEnabled covers the ronzz.ORG
+// deployment: an HTTP server whose operator explicitly opted into fetching saves
+// files on its own disk (the shared /downloads volume) instead of returning links
+// only, so both the handshake and the download tool state the saving contract.
+func TestRemoteDeploymentSavesWhenFetchExplicitlyEnabled(t *testing.T) {
+	t.Setenv("LIBGEN_MCP_SERVER_FETCH", "1")
+	tools := registeredTools(t, ":0")
+	var download *mcp.Tool
+	names := make([]string, 0, len(tools))
+	for _, tl := range tools {
+		names = append(names, tl.Name)
+		if tl.Name == "download" {
+			download = tl
+		}
+	}
+	if download == nil {
+		t.Fatalf("download tool missing; tools = %v", names)
+	}
+	if !strings.Contains(download.Description, "Returns the saved path and size") {
+		t.Errorf("download description must state the saving contract; got:\n%s", download.Description)
+	}
+	if strings.Contains(download.Description, "ALWAYS returns a direct link") {
+		t.Errorf("download description must not claim link-only; got:\n%s", download.Description)
+	}
+	instructions := registeredInstructions(t, ":0")
+	if !strings.Contains(instructions, "download: save the file") {
+		t.Errorf("handshake must say download saves the file; got:\n%s", instructions)
+	}
+	if strings.Contains(instructions, "THIS DEPLOYMENT DOES NOT FETCH") {
+		t.Errorf("handshake must not say the deployment does not fetch; got:\n%s", instructions)
+	}
+}
+
 // TestStdioDeploymentServesRead pins the other default: on a local stdio server
 // the connection and the disk are the user's own, so fetching stays on.
 func TestStdioDeploymentServesRead(t *testing.T) {
@@ -1932,7 +1990,7 @@ func TestInstructionsStateTheDownloadContract(t *testing.T) {
 		name        string
 		serverFetch bool
 	}{
-		{"remote with fetching enabled", true},
+		{"link-only with read", true},
 		{"fetching disabled", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1192,7 +1192,11 @@ func openPartForStream(partPath string, opts streamOpts, digest io.Writer) (*os.
 	// the download directory can plant a symlink at it and have this process write
 	// the downloaded bytes wherever that link points. pathguard refuses a symlink
 	// at the leaf where the platform can.
-	f, err := pathguard.OpenNoFollow(partPath, flag, 0o600)
+	//
+	// ronzz.ORG: 0644 rather than 0600 so the shared /downloads copy is readable
+	// by the wiki writer and opencode, which run as different uids than this
+	// container (the writer attaches the file as an accessFile).
+	f, err := pathguard.OpenNoFollow(partPath, flag, 0o644)
 	if err != nil {
 		return nil, 0, err
 	}

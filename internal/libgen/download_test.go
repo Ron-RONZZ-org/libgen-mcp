@@ -3074,3 +3074,24 @@ func TestStallGuardIgnoresTheReader(t *testing.T) {
 		t.Errorf("body = %q, want %q", got, "abcdef")
 	}
 }
+
+// TestPartFileIsReadableAcrossContainers pins the ronzz.ORG mode change: a
+// downloaded book is attached to the wiki by a writer running as another uid,
+// so the partial must be created 0644 rather than 0600.
+func TestPartFileIsReadableAcrossContainers(t *testing.T) {
+	part := filepath.Join(t.TempDir(), "book.part")
+	f, _, err := openPartForStream(part, streamOpts{}, io.Discard)
+	if err != nil {
+		t.Fatalf("openPartForStream() error = %v", err)
+	}
+	if cerr := f.Close(); cerr != nil {
+		t.Fatalf("Close() error = %v", cerr)
+	}
+	info, err := os.Stat(part)
+	if err != nil {
+		t.Fatalf("Stat() error = %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o644 {
+		t.Errorf("partial mode = %04o, want 0644", perm)
+	}
+}

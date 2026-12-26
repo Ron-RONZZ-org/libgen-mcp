@@ -25,6 +25,9 @@ This repository is the ronzz.ORG fork of
 - **Metrics wrapper unwraps.** `internal/mcpotel`'s `statusRecorder` gained an
   `Unwrap` so `http.NewResponseController` reaches the real connection and the
   endpoint's deadline clearing actually works.
+- **Downloaded files are 0644.** The partial/final file mode is 0644 rather
+  than 0600 (`internal/libgen/download.go`) so the shared `/downloads` copy is
+  readable by the wiki writer and opencode, which run as different uids.
 - **`LIBGEN_MCP_MIRRORS`** (comma-separated) adds operator-chosen libgen mirrors
   tried after `LIBGEN_MIRROR` and before the discovered list
   (`internal/config`, `internal/mirrors`). Used by book-search to keep known

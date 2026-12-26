@@ -37,7 +37,9 @@ jobs:
 
       - name: Image tag
         id: tag
-        run: echo "value=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "value=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+          echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
 
       - name: Build and push linux/arm64
         uses: docker/build-push-action@v6
@@ -46,6 +48,9 @@ jobs:
           platforms: linux/arm64
           push: true
           tags: ghcr.io/ron-ronzz-org/libgen-mcp:${{ steps.tag.outputs.value }}
+          build-args: |
+            VERSION=${{ steps.tag.outputs.version }}
+            COMMIT=${{ github.sha }}
 
       - name: Smoke — binary runs on arm64
         run: |

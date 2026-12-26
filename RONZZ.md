@@ -17,6 +17,11 @@ This repository is the ronzz.ORG fork of
   `LIBGEN_MCP_SERVER_FETCH=1` selects the saving contract even on `--http`, so the
   container writes `/downloads/...` paths the wiki writer accepts as `accessFile`.
   With the variable unset an HTTP deployment remains link-only, as upstream.
+- **Slow tool calls survive the HTTP write timeout.** The listener's
+  `WriteTimeout` is now cleared when the MCP endpoint handler starts, not only
+  when the first response byte commits (`cmd/server/sse.go`). A long stateless
+  `search`/`download` that writes nothing until it finishes would otherwise have
+  its connection severed by the 60 s deadline.
 - **`LIBGEN_MCP_MIRRORS`** (comma-separated) adds operator-chosen libgen mirrors
   tried after `LIBGEN_MIRROR` and before the discovered list
   (`internal/config`, `internal/mirrors`). Used by book-search to keep known

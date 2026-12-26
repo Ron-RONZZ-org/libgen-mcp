@@ -175,6 +175,20 @@ func TestSSEWriteDeadlineIsClearedForEveryResponseOfTheEndpoint(t *testing.T) {
 	}
 }
 
+// TestSSEWriteDeadlineIsClearedBeforeTheHandlerResponds covers a tool call that
+// has not written anything yet: the deadline must be cleared when the handler
+// starts, not only when the first byte commits, or the listener's WriteTimeout
+// expires while a long call is still working and the response can no longer be
+// written.
+func TestSSEWriteDeadlineIsClearedBeforeTheHandlerResponds(t *testing.T) {
+	rec := newRecordingWriter()
+	handler := sseAware(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {}))
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/mcp", nil))
+	if !rec.clearedDeadline() {
+		t.Error("the write deadline was not cleared before the handler wrote a response")
+	}
+}
+
 // TestSSEWriteCommitsTheResponseOnItsOwn covers the streamed POST, which never
 // calls WriteHeader — so Write is the only hook that fires for a long tool call,
 // and a wrapper that acted only in WriteHeader would do nothing at all there.

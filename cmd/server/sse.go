@@ -60,6 +60,12 @@ var sseKeepAliveFrame = []byte(": keep-alive\n\n")
 // no business taking a minute to write.
 func sseAware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Clear the listener's WriteTimeout before the handler runs, not only
+		// when the response commits: in stateless mode the SDK may write
+		// nothing at all until a long tool call finishes, so a deadline cleared
+		// in WriteHeader expires first and severs the connection before the
+		// result can be written. Best-effort, as in WriteHeader.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
 		writer := &sseAwareWriter{ResponseWriter: w, disconnected: r.Context().Done(), sdkKeepsAlive: r.Method == http.MethodPost}
 		defer writer.stopKeepAlive()
 		next.ServeHTTP(writer, r)

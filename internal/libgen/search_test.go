@@ -809,3 +809,33 @@ func TestTopicNames(t *testing.T) {
 		})
 	}
 }
+
+// TestCeilResultsPerPage pins the rounding the search tool applies before
+// validation: a request between two catalog page sizes goes up to the next
+// accepted size, anything above the largest is served as the largest, and zero
+// or negative stays unset so the caller's default of 25 applies.
+func TestCeilResultsPerPage(t *testing.T) {
+	cases := []struct {
+		in   int
+		want int
+	}{
+		{in: -5, want: 0},
+		{in: 0, want: 0},
+		{in: 1, want: 25},
+		{in: 25, want: 25},
+		{in: 26, want: 50},
+		{in: 30, want: 50},
+		{in: 50, want: 50},
+		{in: 51, want: 100},
+		{in: 99, want: 100},
+		{in: 100, want: 100},
+		{in: 101, want: 100},
+	}
+	for _, tc := range cases {
+		t.Run(strconv.Itoa(tc.in), func(t *testing.T) {
+			if got := CeilResultsPerPage(tc.in); got != tc.want {
+				t.Errorf("CeilResultsPerPage(%d) = %d, want %d", tc.in, got, tc.want)
+			}
+		})
+	}
+}

@@ -402,7 +402,7 @@ func TestSSEKeepAliveOfASilentToolCallIsTheSDKsAlone(t *testing.T) {
 	release := make(chan struct{})
 	finish := sync.OnceFunc(func() { close(release) })
 	type noInput struct{}
-	srv := newMCPServer(serverInstructions(true, false), nil, heavyCeiling{}, mcpotel.Options{})
+	srv := newMCPServer(serverInstructions(true, false, false), nil, heavyCeiling{}, mcpotel.Options{})
 	mcp.AddTool(srv, &mcp.Tool{Name: "slow", Description: "stub"},
 		func(ctx context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, any, error) {
 			select {

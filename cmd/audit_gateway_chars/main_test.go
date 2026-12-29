@@ -203,7 +203,7 @@ func TestScanInstructions_CoversEveryVariant(t *testing.T) {
 	}
 	for _, v := range instructions.Variants() {
 		t.Run(v.Name, func(t *testing.T) {
-			text := instructions.Render(v.ServerFetch, v.LinkOnly) + " a;b"
+			text := instructions.Render(v.ServerFetch, v.LinkOnly, v.DownloadFirst) + " a;b"
 			got := scanText("initialize", "instructions ("+v.Name+")", text)
 			if len(got) != 1 || got[0].surface != "initialize" {
 				t.Errorf("an offending variant reported %v, want one initialize row", got)

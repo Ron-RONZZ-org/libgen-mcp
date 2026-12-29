@@ -67,9 +67,9 @@ func OrderNames() []string {
 	return sortedKeys(orderCodes)
 }
 
-// orderModes and resultsPerPageValues are the closed sets Validate enforces and
-// the schema advertises. They live here, as the maps above do, so the validator
-// and the tool schema cannot drift: a value added to one is added to both.
+// orderModes and resultsPerPageValues are the closed sets Validate enforces.
+// They live here, as the maps above do, so every reader of the catalog's
+// accepted values shares one definition rather than restating it.
 var (
 	orderModes           = []string{"asc", "desc"}
 	resultsPerPageValues = []int{25, 50, 100}
@@ -83,6 +83,23 @@ func OrderModeNames() []string {
 // ResultsPerPageValues returns the page sizes the catalog accepts.
 func ResultsPerPageValues() []int {
 	return slices.Clone(resultsPerPageValues)
+}
+
+// CeilResultsPerPage maps a requested page size up to the next size the catalog
+// accepts (25, 50 or 100), so a caller asking for a number between two accepted
+// sizes gets the nearer one at or above it rather than a refusal. A zero or
+// negative request means "unset" and returns 0, leaving the caller to apply its
+// default of 25.
+func CeilResultsPerPage(n int) int {
+	if n <= 0 {
+		return 0
+	}
+	for _, v := range resultsPerPageValues {
+		if n <= v {
+			return v
+		}
+	}
+	return resultsPerPageValues[len(resultsPerPageValues)-1]
 }
 
 // sortedKeys returns a map's keys in sorted order.

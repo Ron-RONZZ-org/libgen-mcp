@@ -44,6 +44,12 @@ const (
 	stepRead = "read: extract, paginate, search within (find), outline, or read one table-of-contents entry" +
 		" (section) of a file's text by the same md5/doi (or a local path). It fetches the file itself," +
 		" so it does not require calling download first."
+	// stepReadDownloadFirst is the read step on a hosted server that saves files
+	// and reads them back: the model must learn that download is the fetch step
+	// and read opens the path it returned, because read refuses md5 and doi.
+	stepReadDownloadFirst = "read: extract, paginate, search within (find), outline, or read one table-of-contents entry" +
+		" (section) of a file's text. On this server read does not fetch files itself: call download first" +
+		" and pass the absolute path it returned. It reads only a file saved in the download directory."
 
 	// noFetch is stated once, where a model that expected to read text will
 	// look: this deployment has no read tool, and the way to a file's
@@ -67,12 +73,16 @@ const (
 // enables fetching (LIBGEN_MCP_SERVER_FETCH=1, ronzz.ORG) saves files on the
 // server's own disk and is rendered as a saving deployment. Not fetching implies
 // link-only. The reverse does not hold.
-func Render(serverFetch, linkOnly bool) string {
+func Render(serverFetch, linkOnly, downloadFirst bool) string {
 	download := stepDownload
 	if linkOnly {
 		download = stepDownloadLinkOnly
 	}
-	open, steps := opening, []string{stepSearch, stepDetails, download, stepRead}
+	read := stepRead
+	if downloadFirst {
+		read = stepReadDownloadFirst
+	}
+	open, steps := opening, []string{stepSearch, stepDetails, download, read}
 	if !serverFetch {
 		open, steps = openingNoFetch, []string{stepSearch, stepDetails, download}
 	}
@@ -93,8 +103,8 @@ func Render(serverFetch, linkOnly bool) string {
 type Variant struct {
 	// Name says which deployment the variant is, for a report.
 	Name string
-	// ServerFetch and LinkOnly are Render's arguments.
-	ServerFetch, LinkOnly bool
+	// ServerFetch, LinkOnly and DownloadFirst are Render's arguments.
+	ServerFetch, LinkOnly, DownloadFirst bool
 }
 
 // Variants lists every combination a deployment can serve. Not fetching
@@ -105,5 +115,6 @@ func Variants() []Variant {
 		{Name: "local", ServerFetch: true, LinkOnly: false},
 		{Name: "remote with read", ServerFetch: true, LinkOnly: true},
 		{Name: "remote without read", ServerFetch: false, LinkOnly: true},
+		{Name: "remote saving with download-first read", ServerFetch: true, LinkOnly: false, DownloadFirst: true},
 	}
 }

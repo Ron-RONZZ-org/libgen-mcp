@@ -157,7 +157,7 @@ func newHoldingServer(t *testing.T) *holdingServer {
 	type in struct{}
 	type out struct{}
 	h := &holdingServer{
-		server:  newMCPServer(serverInstructions(true, false), nil, heavyCeiling{}, mcpotel.Options{}),
+		server:  newMCPServer(serverInstructions(true, false, false), nil, heavyCeiling{}, mcpotel.Options{}),
 		entered: make(chan struct{}, 16),
 		release: make(chan struct{}),
 	}

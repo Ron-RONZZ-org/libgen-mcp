@@ -621,7 +621,7 @@ func healthOK(base string) bool {
 func newSearchToolServer() *mcp.Server {
 	type stubIn struct{}
 	type stubOut struct{}
-	srv := newMCPServer(serverInstructions(true, false), nil, heavyCeiling{}, mcpotel.Options{})
+	srv := newMCPServer(serverInstructions(true, false, false), nil, heavyCeiling{}, mcpotel.Options{})
 	mcp.AddTool(srv, &mcp.Tool{Name: "search", Description: "stub"},
 		func(context.Context, *mcp.CallToolRequest, stubIn) (*mcp.CallToolResult, stubOut, error) {
 			return nil, stubOut{}, nil
@@ -1934,6 +1934,37 @@ func TestRemoteDeploymentSavesWhenFetchExplicitlyEnabled(t *testing.T) {
 	if strings.Contains(instructions, "THIS DEPLOYMENT DOES NOT FETCH") {
 		t.Errorf("handshake must not say the deployment does not fetch; got:\n%s", instructions)
 	}
+	if !strings.Contains(instructions, "call download first") {
+		t.Errorf("handshake must say read consumes what download saved; got:\n%s", instructions)
+	}
+	// The hosted saving server's read tool takes only the path download
+	// returned: the fetch-triggering identifiers are not offered.
+	for _, tl := range tools {
+		if tl.Name != "read" {
+			continue
+		}
+		if !strings.Contains(tl.Description, "does not fetch files for read") {
+			t.Errorf("read description must say it does not fetch; got:\n%s", tl.Description)
+		}
+		var schema struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		raw, err := json.Marshal(tl.InputSchema)
+		if err != nil {
+			t.Fatalf("marshal read input schema: %v", err)
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatalf("unmarshal read input schema: %v", err)
+		}
+		for _, hidden := range []string{"md5", "doi"} {
+			if _, ok := schema.Properties[hidden]; ok {
+				t.Errorf("hosted saving read schema offers %q, which the handler refuses", hidden)
+			}
+		}
+		if _, ok := schema.Properties["path"]; !ok {
+			t.Error("hosted saving read schema lost the path property")
+		}
+	}
 }
 
 // TestStdioDeploymentServesRead pins the other default: on a local stdio server
@@ -1981,7 +2012,7 @@ func TestRemoteDownloadsImpliesNoFetch(t *testing.T) {
 // model through a download step that says it saves the file. The correction two
 // paragraphs later is not enough — the numbered step is what a model follows.
 func TestInstructionsStateTheDownloadContract(t *testing.T) {
-	saves := serverInstructions(true, false)
+	saves := serverInstructions(true, false, false)
 	if !strings.Contains(saves, "download: save the file") {
 		t.Errorf("a saving deployment should say download saves the file; got:\n%s", saves)
 	}
@@ -1994,7 +2025,7 @@ func TestInstructionsStateTheDownloadContract(t *testing.T) {
 		{"fetching disabled", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			linkOnly := serverInstructions(tc.serverFetch, true)
+			linkOnly := serverInstructions(tc.serverFetch, true, false)
 			if strings.Contains(linkOnly, "save the file") {
 				t.Errorf("a link-only deployment must not say download saves the file; got:\n%s", linkOnly)
 			}

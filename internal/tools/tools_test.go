@@ -4208,11 +4208,12 @@ func TestNoParamHeaderAnnotations(t *testing.T) {
 // test here could see that because nothing in this package talks to an API.
 func TestNoInputSchemaCarriesATopLevelCombinator(t *testing.T) {
 	schemas := map[string]*jsonschema.Schema{
-		"download":    downloadInputSchema([]string{"libgen"}, contractSaves),
-		"get_details": detailsInputSchema(),
-		"read local":  readInputSchema([]string{"libgen"}, false),
-		"read remote": readInputSchema([]string{"libgen"}, true),
-		"search":      searchInputSchema(),
+		"download":            downloadInputSchema([]string{"libgen"}, contractSaves),
+		"get_details":         detailsInputSchema(),
+		"read local":          readInputSchema([]string{"libgen"}, false, false),
+		"read remote":         readInputSchema([]string{"libgen"}, true, false),
+		"read download-first": readInputSchema([]string{"libgen"}, false, true),
+		"search":              searchInputSchema(),
 	}
 	for name, schema := range schemas {
 		t.Run(name, func(t *testing.T) {
@@ -4246,10 +4247,11 @@ func TestInputExamplesValidateAgainstTheirSchemas(t *testing.T) {
 		"download remote":      downloadInputSchema([]string{"libgen"}, contractRemote),
 		"download no fetch":    downloadInputSchema([]string{"libgen"}, contractNoFetch),
 		"get_details":          detailsInputSchema(),
-		"read local":           readInputSchema([]string{"libgen"}, false),
-		"read remote":          readInputSchema([]string{"libgen"}, true),
+		"read local":           readInputSchema([]string{"libgen"}, false, false),
+		"read remote":          readInputSchema([]string{"libgen"}, true, false),
+		"read download-first":  readInputSchema([]string{"libgen"}, false, true),
 		"search":               searchInputSchema(),
-		"read, one source":     readInputSchema([]string{"unpaywall"}, true),
+		"read, one source":     readInputSchema([]string{"unpaywall"}, true, false),
 		"download, one source": downloadInputSchema([]string{"unpaywall"}, contractSaves),
 	}
 	for name, schema := range schemas {
@@ -4306,7 +4308,7 @@ func TestNoTopLevelCombinatorsClearsAllThree(t *testing.T) {
 // rejects any call that sets path, so the property is gone rather than merely
 // unlisted.
 func TestReadOffersPathLocallyAndNotRemotely(t *testing.T) {
-	local := readInputSchema([]string{"libgen"}, false)
+	local := readInputSchema([]string{"libgen"}, false, false)
 	if local == nil {
 		t.Fatal("readInputSchema(local) = nil")
 	}
@@ -4314,7 +4316,7 @@ func TestReadOffersPathLocallyAndNotRemotely(t *testing.T) {
 		t.Error("local schema lost the path property")
 	}
 
-	remote := readInputSchema([]string{"libgen"}, true)
+	remote := readInputSchema([]string{"libgen"}, true, false)
 	if remote == nil {
 		t.Fatal("readInputSchema(remote) = nil")
 	}
@@ -5594,5 +5596,43 @@ func TestSearchInputSchema_BoundsTheYears(t *testing.T) {
 	setIntegerRange(schema, "absent", 1, 2)
 	if schema.Properties["absent"] != nil {
 		t.Error("setIntegerRange invented a property")
+	}
+}
+
+// TestSearchHandler_RoundsPageSizeUp covers the results_per_page contract: a
+// number between the catalog's accepted page sizes is rounded up to the next
+// accepted one (so the call succeeds rather than failing validation), anything
+// above 100 is served as 100, and the output echoes the effective size.
+func TestSearchHandler_RoundsPageSizeUp(t *testing.T) {
+	searchHTML := mustReadFile(t, "../libgen/testdata/search_books.html")
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(searchHTML)
+	}))
+	t.Cleanup(catalog.Close)
+	cfg := &config.Config{
+		DownloadDir: t.TempDir(), Timeout: 10 * time.Second, RateRPS: 1000, RateBurst: 100,
+		RetryAttempts: 1, ExtraSources: config.ExtraSourcesNever,
+	}
+	handler := searchHandler(libgen.New(staticMirrors{catalog.URL}, cfg), cfg, nil)
+	cases := []struct {
+		name string
+		in   int
+		want int
+	}{
+		{name: "default", in: 0, want: 25},
+		{name: "between 25 and 50", in: 30, want: 50},
+		{name: "between 50 and 100", in: 60, want: 100},
+		{name: "above 100", in: 250, want: 100},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, out, err := handler(context.Background(), nil, SearchInput{Query: "golang", ResultsPerPage: tc.in})
+			if err != nil {
+				t.Fatalf("search with results_per_page=%d: %v", tc.in, err)
+			}
+			if out.ResultsPerPage != tc.want {
+				t.Errorf("ResultsPerPage = %d, want %d", out.ResultsPerPage, tc.want)
+			}
+		})
 	}
 }

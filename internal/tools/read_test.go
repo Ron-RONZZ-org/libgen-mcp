@@ -1206,3 +1206,83 @@ func TestSectionCursor(t *testing.T) {
 		})
 	}
 }
+
+// setDownloadFirstReadForTest enables the download-first read mode for one test
+// and restores the previous value when it ends.
+func setDownloadFirstReadForTest(t *testing.T, on bool) {
+	t.Helper()
+	previous := downloadFirstReadEnabled()
+	setDownloadFirstRead(on)
+	t.Cleanup(func() { setDownloadFirstRead(previous) })
+}
+
+// TestReadDownloadFirst_RefusesMD5AndDOI pins the tool-level contract of a
+// hosted server that reads only what download saved: a call naming md5 or doi
+// is refused with the next step named, rather than fetching the file upstream.
+func TestReadDownloadFirst_RefusesMD5AndDOI(t *testing.T) {
+	setDownloadFirstReadForTest(t, true)
+	h := readHandler(failingReadClient(t), readTestCfg())
+	for _, in := range []ReadInput{
+		{MD5: strings.Repeat("a", 32)},
+		{DOI: "10.1038/nature12373"},
+	} {
+		_, _, err := h(context.Background(), &mcp.CallToolRequest{}, in)
+		if err == nil || !strings.Contains(err.Error(), "call download") {
+			t.Errorf("read in download-first mode error = %v, want one telling the caller to call download", err)
+		}
+	}
+}
+
+// TestReadDownloadFirst_ConfinesPathToDownloadDir pins the containment: in
+// download-first mode only files under the download directory are readable, and
+// everything else — even a directory listed in ALLOWED_READ_DIRS — is refused.
+func TestReadDownloadFirst_ConfinesPathToDownloadDir(t *testing.T) {
+	setDownloadFirstReadForTest(t, true)
+	dir := t.TempDir()
+	cfg := readTestCfg()
+	cfg.DownloadDir = dir
+	saved := filepath.Join(dir, "saved.txt")
+	if err := os.WriteFile(saved, []byte("saved text for the download-first read"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	h := readHandler(nil, cfg)
+	res, out, err := h(context.Background(), &mcp.CallToolRequest{}, ReadInput{Path: saved})
+	if err != nil {
+		t.Fatalf("reading a file under the download directory: %v", err)
+	}
+	if res == nil || res.IsError {
+		t.Fatalf("reading a saved file must not be a tool error, got %+v", res)
+	}
+	if !strings.Contains(out.Text, "saved text for the download-first read") {
+		t.Errorf("Text = %q, want the saved file's content", out.Text)
+	}
+
+	_, _, err = h(context.Background(), &mcp.CallToolRequest{}, ReadInput{Path: "../extract/testdata/bookmarked.pdf"})
+	if err == nil || !strings.Contains(err.Error(), "outside the download directory") {
+		t.Errorf("reading outside the download directory error = %v, want a containment refusal", err)
+	}
+}
+
+// TestReadDownloadFirst_SchemaOffersOnlyPath pins the schema a download-first
+// deployment serves: the identifiers that would trigger a fetch upstream are
+// gone, path is present, and its description tells the model to call download
+// first.
+func TestReadDownloadFirst_SchemaOffersOnlyPath(t *testing.T) {
+	schema := readInputSchema([]string{"libgen"}, false, true)
+	if schema == nil {
+		t.Fatal("readInputSchema(download-first) = nil")
+	}
+	for _, hidden := range []string{"md5", "doi", "source"} {
+		if schema.Properties[hidden] != nil {
+			t.Errorf("download-first schema still offers %q, which the handler refuses", hidden)
+		}
+	}
+	path := schema.Properties["path"]
+	if path == nil {
+		t.Fatal("download-first schema has no path property")
+	}
+	if !strings.Contains(path.Description, "download first") {
+		t.Errorf("path description = %q, want it to say call download first", path.Description)
+	}
+}

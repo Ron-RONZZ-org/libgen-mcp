@@ -26,6 +26,11 @@ type Roots struct {
 	Configured []string
 	// EnvName is the fully spelled variable a refusal points at.
 	EnvName string
+	// ImplicitOnly restricts paths to the Implicit roots alone, skipping the
+	// working directory, the OS temporary directory and Configured. A hosted
+	// deployment that saves files uses it so its read tool may open only what
+	// its own download tool saved, never anything else on the host.
+	ImplicitOnly bool
 }
 
 // localAccessAllowed reports whether caller-supplied local paths may be used at
@@ -83,7 +88,7 @@ func containedFile(path string, roots Roots) (canonicalPath, root string, err er
 	}
 	root, ok := containingRoot(canonicalPath, roots.dirs())
 	if !ok {
-		return "", "", outsideError("path", canonicalPath, roots.EnvName)
+		return "", "", outsideError("path", canonicalPath, roots)
 	}
 	return canonicalPath, root, nil
 }
@@ -111,7 +116,7 @@ func CanonicalOutputPath(path string, roots Roots) (string, error) {
 		return "", fmt.Errorf("output path %s already exists and is neither a file nor a directory", canonicalPath)
 	}
 	if !withinAny(canonicalPath, roots.dirs()) {
-		return "", outsideError("output path", canonicalPath, roots.EnvName)
+		return "", outsideError("output path", canonicalPath, roots)
 	}
 	return canonicalPath, nil
 }
@@ -322,11 +327,18 @@ func canonicalizeThroughExistingAncestor(absolutePath string) (string, error) {
 }
 
 // outsideError explains a containment refusal in terms the caller can act on:
-// what was refused, and which variable widens the roots.
-func outsideError(kind, canonicalPath, envName string) error {
+// what was refused, and which variable widens the roots. A confined root set
+// has no variable to name, so its refusal says what the caller can do instead.
+func outsideError(kind, canonicalPath string, roots Roots) error {
+	if roots.ImplicitOnly {
+		return fmt.Errorf(
+			"%s %s is outside the download directory; call download first and pass the path it returned",
+			kind, canonicalPath,
+		)
+	}
 	return fmt.Errorf(
 		"%s %s is outside the allowed directories; use the working directory, the OS temp directory, the download directory, or name it in %s",
-		kind, canonicalPath, envName,
+		kind, canonicalPath, roots.EnvName,
 	)
 }
 
@@ -354,15 +366,24 @@ func (r Roots) dirs() []string {
 		configured bool
 	}
 	candidates := []entry{}
-	if cwd, err := os.Getwd(); err == nil && filepath.Dir(cwd) != cwd && !skipHomeAsImplicitRoot(cwd, r.EnvName) {
-		candidates = append(candidates, entry{path: cwd})
-	}
-	candidates = append(candidates, entry{path: os.TempDir()})
-	for _, dir := range r.Implicit {
-		candidates = append(candidates, entry{path: dir})
-	}
-	for _, dir := range r.Configured {
-		candidates = append(candidates, entry{path: dir, configured: true})
+	if r.ImplicitOnly {
+		// A confined root set is the whole of its implicit roots. Nothing the
+		// process happens to sit in, inherit as TMPDIR, or was configured for
+		// local callers joins them.
+		for _, dir := range r.Implicit {
+			candidates = append(candidates, entry{path: dir})
+		}
+	} else {
+		if cwd, err := os.Getwd(); err == nil && filepath.Dir(cwd) != cwd && !skipHomeAsImplicitRoot(cwd, r.EnvName) {
+			candidates = append(candidates, entry{path: cwd})
+		}
+		candidates = append(candidates, entry{path: os.TempDir()})
+		for _, dir := range r.Implicit {
+			candidates = append(candidates, entry{path: dir})
+		}
+		for _, dir := range r.Configured {
+			candidates = append(candidates, entry{path: dir, configured: true})
+		}
 	}
 
 	allowed := make([]string, 0, len(candidates))

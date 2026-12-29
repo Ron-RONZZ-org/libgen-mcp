@@ -31,7 +31,7 @@ per-result download options, plus pagination metadata.
 | `query`            | string   | yes      | Search text.                                                                                                                                                                                                                                                                                                                                                             |
 | `topics`           | string[] | no       | Collections to search: `nonfiction`, `fiction`, `articles`, `magazines`, `comics`, `standards`, `fiction_rus`. Omit for all collections.                                                                                                                                                                                                                                 |
 | `search_in`        | string[] | no       | Fields to match: `title`, `author`, `series`, `year`, `publisher`, `isbn`. Omit to match all fields.                                                                                                                                                                                                                                                                     |
-| `results_per_page` | int      | no       | Results per page: `25`, `50`, or `100`. Default `25`.                                                                                                                                                                                                                                                                                                                    |
+| `results_per_page` | int      | no       | Results per page: `25`, `50`, or `100`. A number between two accepted sizes is rounded up to the next one, and anything above 100 is served as 100. Default `25`.                                                                                                                                                                                                        |
 | `page`             | int      | no       | Result page, starting at `1`. Default `1`.                                                                                                                                                                                                                                                                                                                               |
 | `order`            | string   | no       | Sort by: `id`, `time_added`, `title`, `author`, `year`, `size`.                                                                                                                                                                                                                                                                                                          |
 | `order_mode`       | string   | no       | Sort direction: `asc` or `desc`.                                                                                                                                                                                                                                                                                                                                         |
@@ -91,8 +91,9 @@ Every result outside the range is dropped whichever side found it.
 ### Errors
 
 Invalid input is rejected before any network call: an empty `query`, an unknown `topic`,
-`search_in`, or `order`, a `results_per_page` other than 25/50/100, an `order_mode` other
-than `asc`/`desc`, or a year outside 1000 to 2100 or a `year_from` after `year_to`. Connectivity and mirror problems surface as described in
+`search_in`, or `order`, a non-positive `results_per_page`, an `order_mode` other
+than `asc`/`desc`, or a year outside 1000 to 2100 or a `year_from` after `year_to`. A
+`results_per_page` between accepted sizes is rounded up rather than refused. Connectivity and mirror problems surface as described in
 [Troubleshooting](troubleshooting.md).
 
 ### Open-access discovery
@@ -627,7 +628,10 @@ What to do instead on such a deployment: call `download`, which returns a direct
 that link with your own HTTP tool, and read the file locally. `search` and `get_details` are
 unaffected, and so is `download`'s link resolution — only the file body stays on your side of
 the connection. An operator who can afford the egress can set `LIBGEN_MCP_SERVER_FETCH=1` and
-get `read` back. See [Configuration](configuration.md#libgen_mcp_server_fetch), and
+get `read` back. On a hosted server that saves files, `read` consumes only the file `download`
+already saved: it takes the absolute `path` `download` returned (confined to the download
+directory) and does not offer `md5`/`doi`; the handler beneath the schema refuses them with a
+message to call `download` first. See [Configuration](configuration.md#libgen_mcp_server_fetch), and
 [the file-body ADR](decisions/2026-09-08-a-hosted-server-does-not-fetch-file-bodies.md) for
 why the line is drawn at the file body and not at every mirror request.
 

@@ -98,7 +98,7 @@ type SearchInput struct {
 	Query          string   `json:"query" jsonschema:"search text (e.g. a title, author, or ISBN)"`
 	Topics         []string `json:"topics,omitempty" jsonschema:"collections to search: nonfiction fiction articles magazines comics standards fiction_rus (omit for all). fiction is novels, comics graphic novels, articles research papers"`
 	SearchIn       []string `json:"search_in,omitempty" jsonschema:"fields to match: title author series year publisher isbn (omit for all)"`
-	ResultsPerPage int      `json:"results_per_page,omitempty" jsonschema:"one number: 25 50 or 100 (default 25)"`
+	ResultsPerPage int      `json:"results_per_page,omitempty" jsonschema:"page size, rounded up to the next of 25, 50 or 100. Requests above 100 are served as 100. Default 25"`
 	Page           int      `json:"page,omitempty" jsonschema:"page number from 1 (default 1)"`
 	Order          string   `json:"order,omitempty" jsonschema:"a single value, not an array, to sort by: id time_added title author year or size"`
 	OrderMode      string   `json:"order_mode,omitempty" jsonschema:"a single value, not an array: asc or desc"`
@@ -188,8 +188,9 @@ type DownloadInput struct {
 
 // registerOptions holds the optional Register knobs.
 type registerOptions struct {
-	remoteDownloads bool
-	noServerFetch   bool
+	remoteDownloads   bool
+	noServerFetch     bool
+	downloadFirstRead bool
 }
 
 // RegisterOption customizes Register.
@@ -218,6 +219,16 @@ func WithRemoteDownloads() RegisterOption {
 // records why that line is drawn there.
 func WithoutServerFetch() RegisterOption {
 	return func(o *registerOptions) { o.noServerFetch = true }
+}
+
+// WithDownloadFirstRead registers a read tool that consumes only files the
+// server's own download already saved, never fetching upstream itself. It is
+// the shape a hosted deployment with server-side fetching uses (the ronzz.ORG
+// book-search container): download is the single fetch point, and read opens
+// the path download returned, confined to the download directory. A call naming
+// md5 or doi is refused with a message pointing at download.
+func WithDownloadFirstRead() RegisterOption {
+	return func(o *registerOptions) { o.downloadFirstRead = true }
 }
 
 // downloadContract names the return contract a deployment honors, which the
@@ -278,6 +289,10 @@ func Register(server *mcp.Server, client *libgen.Client, cfg *config.Config, opt
 	// to the package once here so every path argument inherits it instead of each
 	// carrying its own copy of the rule.
 	pathguard.SetLocalAccess(!o.remoteDownloads)
+	// The read mode is deployment-wide too, for the same reason: a hosted server
+	// that saves files runs read against the file download saved, so the flag
+	// reaches path validation and the root set without every helper taking it.
+	setDownloadFirstRead(o.downloadFirstRead)
 	// And the wall clock one call runs under, for the same reason: it is a
 	// property of the deployment rather than of a call, and withRecovery reads
 	// it on every invocation without needing a Config in reach.
@@ -338,10 +353,10 @@ func Register(server *mcp.Server, client *libgen.Client, cfg *config.Config, opt
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "read",
 		Title:       "Read file text",
-		Description: readToolDescription,
+		Description: readToolDescriptionFor(o.downloadFirstRead),
 		// read fetches by md5 or doi, never by isbn, so its enum is the book and
 		// article sources without the ISBN-only ones.
-		InputSchema:  readInputSchema(orderedEnabledSources(book, article), o.remoteDownloads),
+		InputSchema:  readInputSchema(orderedEnabledSources(book, article), o.remoteDownloads, o.downloadFirstRead),
 		OutputSchema: outputSchema(jsonschema.For[ReadOutput], readOutputDescription),
 		Annotations:  &mcp.ToolAnnotations{ReadOnlyHint: true, DestructiveHint: &falsy, IdempotentHint: true, OpenWorldHint: &truthy},
 		Icons:        toolutil.IconRead,
@@ -364,10 +379,24 @@ var readSchemaFor = jsonschema.For[ReadInput]
 // advertises unpaywall and core — inviting the model to ask for a source that is
 // not in the chain. That is the same defect the download tool's enum exists to
 // prevent, and which an eval scenario asserts for download specifically.
-func readInputSchema(enabled []string, remote bool) *jsonschema.Schema {
+func readInputSchema(enabled []string, remote, downloadFirst bool) *jsonschema.Schema {
 	schema, err := readSchemaFor(nil)
 	if err != nil {
 		return nil
+	}
+	// A download-first server reads only a file its own download saved, so the
+	// identifiers that would make it fetch upstream are not offered at all: the
+	// only way in is the path download returned. md5, doi and source are removed
+	// rather than listed and refused, for the same reason a remote server drops
+	// path.
+	if downloadFirst {
+		delete(schema.Properties, "md5")
+		delete(schema.Properties, "doi")
+		delete(schema.Properties, "source")
+		if p := schema.Properties["path"]; p != nil {
+			p.Description = "absolute path of a file download already saved on this server. Call download first and pass the path it returned. Confined to the download directory"
+		}
+		return withExample(noTopLevelCombinators(schema), readDownloadFirstExample)
 	}
 	// On a remote server path is removed outright, because the handler rejects
 	// any call that sets it (the host cannot see the client's filesystem), and
@@ -478,16 +507,18 @@ func noTopLevelCombinators(schema *jsonschema.Schema) *jsonschema.Schema {
 // prompt (measured 2026-09-23 with count_tokens: 22 tokens for one example), so
 // the model sees it too.
 //
-// Each example is a call this server accepts on every deployment:
+// Each example is a call the schema it sits in accepts:
 // TestInputExamplesValidateAgainstTheirSchemas holds each against its own
-// schema, on a local and a remote server alike. That is why none of them names a
-// source, which is an enum that differs by deployment, or read's path, which a
-// remote server removes.
+// schema, on each shape a deployment can give that schema. That is why none of
+// them names a source, which is an enum that differs by deployment, and why the
+// download-first read schema carries an example of its own instead of the
+// md5/doi one.
 var (
-	searchExample   = map[string]any{"query": "organic chemistry Hoffmann", "extra_sources": "always"}
-	detailsExample  = map[string]any{"md5": "da9009e8bd25e2c5206475d289feec90", "enrich": true}
-	downloadExample = map[string]any{"doi": "10.1038/nature12373"}
-	readExample     = map[string]any{"doi": "10.1038/nature12373", "find": "methods"}
+	searchExample            = map[string]any{"query": "organic chemistry Hoffmann", "extra_sources": "always"}
+	detailsExample           = map[string]any{"md5": "da9009e8bd25e2c5206475d289feec90", "enrich": true}
+	downloadExample          = map[string]any{"doi": "10.1038/nature12373"}
+	readExample              = map[string]any{"doi": "10.1038/nature12373", "find": "methods"}
+	readDownloadFirstExample = map[string]any{"path": "/downloads/Book.pdf", "find": "methods"}
 )
 
 // withExample sets a tool input schema's `examples` to the one canonical call.
@@ -585,12 +616,15 @@ func searchInputSchema() *jsonschema.Schema {
 	setStringEnum(schema, "order_mode", libgen.OrderModeNames())
 	setItemsStringEnum(schema, "topics", libgen.TopicNames())
 	setItemsStringEnum(schema, "search_in", libgen.SearchFieldNames())
+	// results_per_page is a plain positive integer rather than an enum. A
+	// schema-level enum rejects 30 before the handler can round it up, so the
+	// schema only states the lower bound and the description tells the caller
+	// the rounding; prepareSearch applies libgen.CeilResultsPerPage before
+	// validation so every accepted request reaches the catalog with an allowed
+	// page size.
 	if rpp := schema.Properties["results_per_page"]; rpp != nil {
-		values := libgen.ResultsPerPageValues()
-		rpp.Enum = make([]any, len(values))
-		for i, v := range values {
-			rpp.Enum[i] = v
-		}
+		lo := float64(1)
+		rpp.Minimum = &lo
 	}
 	// The year bounds come from internal/discovery, where YearRange.Validate
 	// enforces them, so the schema and the refusal cannot disagree.
@@ -1354,12 +1388,16 @@ type extraQuery struct {
 // before anything is fetched, so an input error (a bad topic, a bad page, a year
 // range that ends before it starts) is returned at once and never escalates:
 // escalation is for catalog outages and misses, not for caller mistakes.
+//
+// A results_per_page between two accepted page sizes is rounded up to the next
+// accepted one before the parameters are validated, so the caller gets a valid
+// page rather than a refusal for a number the tool itself asked it to send.
 func prepareSearch(in SearchInput, cfg *config.Config) (config.ExtraSourcesMode, libgen.SearchParams, extraQuery, error) {
 	params := libgen.SearchParams{
 		Query:          in.Query,
 		Topics:         in.Topics,
 		SearchIn:       in.SearchIn,
-		ResultsPerPage: in.ResultsPerPage,
+		ResultsPerPage: libgen.CeilResultsPerPage(in.ResultsPerPage),
 		Page:           in.Page,
 		Order:          in.Order,
 		OrderMode:      in.OrderMode,
@@ -1465,7 +1503,7 @@ func federateExtras(ctx context.Context, q extraQuery, cfg *config.Config,
 // buildSearchOutput assembles the SearchOutput from a successful catalog page,
 // deriving page and per-page defaults from the input and flagging truncation.
 func buildSearchOutput(page *libgen.SearchPage, mirror string, in SearchInput) SearchOutput {
-	per := in.ResultsPerPage
+	per := libgen.CeilResultsPerPage(in.ResultsPerPage)
 	if per == 0 {
 		per = 25
 	}

@@ -24,19 +24,21 @@ func numberedTools(text string) []string {
 // has no read tool, so it numbers three steps and says why.
 func TestRenderNumbersTheStepsEachVariantServes(t *testing.T) {
 	tests := []struct {
-		name        string
-		serverFetch bool
-		linkOnly    bool
-		want        []string
-		noFetchNote bool
+		name          string
+		serverFetch   bool
+		linkOnly      bool
+		downloadFirst bool
+		want          []string
+		noFetchNote   bool
 	}{
-		{"local", true, false, []string{"search", "get_details", "download", "read"}, false},
-		{"remote with read", true, true, []string{"search", "get_details", "download", "read"}, false},
-		{"remote without read", false, true, []string{"search", "get_details", "download"}, true},
+		{"local", true, false, false, []string{"search", "get_details", "download", "read"}, false},
+		{"remote with read", true, true, false, []string{"search", "get_details", "download", "read"}, false},
+		{"remote without read", false, true, false, []string{"search", "get_details", "download"}, true},
+		{"remote saving with download-first read", true, false, true, []string{"search", "get_details", "download", "read"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			text := Render(tt.serverFetch, tt.linkOnly)
+			text := Render(tt.serverFetch, tt.linkOnly, tt.downloadFirst)
 			if got := numberedTools(text); !slices.Equal(got, tt.want) {
 				t.Errorf("numbered tools = %v, want %v", got, tt.want)
 			}
@@ -56,12 +58,15 @@ func TestRenderNumbersTheStepsEachVariantServes(t *testing.T) {
 // TestRenderStatesTheDownloadContract checks the download step says what the
 // deployment does: save the file, or return a link and never a saved file.
 func TestRenderStatesTheDownloadContract(t *testing.T) {
-	if !strings.Contains(Render(true, false), stepDownload) {
+	if !strings.Contains(Render(true, false, false), stepDownload) {
 		t.Error("a saving deployment does not say download saves the file")
 	}
-	for _, v := range Variants()[1:] {
+	for _, v := range Variants() {
+		if !v.LinkOnly {
+			continue
+		}
 		t.Run(v.Name, func(t *testing.T) {
-			text := Render(v.ServerFetch, v.LinkOnly)
+			text := Render(v.ServerFetch, v.LinkOnly, v.DownloadFirst)
 			if !strings.Contains(text, stepDownloadLinkOnly) || strings.Contains(text, "save the file") {
 				t.Errorf("a link-only deployment is told something else:\n%s", text)
 			}
@@ -76,6 +81,7 @@ func TestVariantsCoverEveryDeployment(t *testing.T) {
 		{Name: "local", ServerFetch: true, LinkOnly: false},
 		{Name: "remote with read", ServerFetch: true, LinkOnly: true},
 		{Name: "remote without read", ServerFetch: false, LinkOnly: true},
+		{Name: "remote saving with download-first read", ServerFetch: true, LinkOnly: false, DownloadFirst: true},
 	}
 	if got := Variants(); !slices.Equal(got, want) {
 		t.Errorf("Variants() = %v, want %v", got, want)
@@ -88,7 +94,7 @@ func TestVariantsCoverEveryDeployment(t *testing.T) {
 func TestRenderIsGatewaySafe(t *testing.T) {
 	for _, v := range Variants() {
 		t.Run(v.Name, func(t *testing.T) {
-			text := Render(v.ServerFetch, v.LinkOnly)
+			text := Render(v.ServerFetch, v.LinkOnly, v.DownloadFirst)
 			for i, r := range text {
 				if r > 0x7f || r == ';' {
 					t.Errorf("offset %d carries %q", i, r)

@@ -101,7 +101,7 @@ func run(check bool) int {
 func scanInstructions() []offender {
 	var found []offender
 	for _, v := range instructions.Variants() {
-		text := instructions.Render(v.ServerFetch, v.LinkOnly)
+		text := instructions.Render(v.ServerFetch, v.LinkOnly, v.DownloadFirst)
 		found = append(found, scanText("initialize", "instructions ("+v.Name+")", text)...)
 	}
 	return found

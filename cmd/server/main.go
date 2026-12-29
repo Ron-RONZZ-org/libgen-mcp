@@ -175,8 +175,8 @@ const (
 // [TestServerInstructionsNameEveryToolAndPrompt] guards that every name in it
 // still exists on the registered surface, and the remote-deployment tests guard
 // the reverse for a deployment that registers fewer of them.
-func serverInstructions(serverFetch, linkOnly bool) string {
-	return instructions.Render(serverFetch, linkOnly)
+func serverInstructions(serverFetch, linkOnly, downloadFirst bool) string {
+	return instructions.Render(serverFetch, linkOnly, downloadFirst)
 }
 
 func main() {
@@ -1095,6 +1095,9 @@ func newRegisteredServer(cfg *config.Config, listenAddr string, records *clientR
 	// contract over HTTP instead of returning links the caller cannot use.
 	explicitFetch := cfg.ServerFetch != nil && *cfg.ServerFetch
 	remoteLinkOnly := remote && !explicitFetch
+	// A hosted server that fetches files saves them on its own disk, so read
+	// consumes what download already saved instead of fetching a second time.
+	downloadFirstRead := remote && serverFetch
 
 	mgr, err := mirrors.NewManager(cfg)
 	if err != nil {
@@ -1111,7 +1114,7 @@ func newRegisteredServer(cfg *config.Config, listenAddr string, records *clientR
 	if records != nil {
 		slog.Info("in-flight ceiling on download and read", "ceiling", ceiling.describe())
 	}
-	server := newMCPServer(serverInstructions(serverFetch, remoteLinkOnly || !serverFetch), records, ceiling,
+	server := newMCPServer(serverInstructions(serverFetch, remoteLinkOnly || !serverFetch, downloadFirstRead), records, ceiling,
 		spanOptions(listenAddr, identity))
 	// When the server can't write to the client's disk, the download tool returns a
 	// link to fetch instead of saving a file. That's the case in HTTP mode without
@@ -1122,6 +1125,12 @@ func newRegisteredServer(cfg *config.Config, listenAddr string, records *clientR
 	var regOpts []tools.RegisterOption
 	if remoteLinkOnly {
 		regOpts = append(regOpts, tools.WithRemoteDownloads())
+	}
+	// A hosted server that does fetch keeps read but confines it to the files
+	// download saved: download is the single fetch point, and read opens the
+	// path download returned.
+	if downloadFirstRead {
+		regOpts = append(regOpts, tools.WithDownloadFirstRead())
 	}
 	// Fetching off drops read from the surface entirely and puts download in
 	// link-only mode, whatever the transport.

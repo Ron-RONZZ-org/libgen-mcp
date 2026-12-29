@@ -77,12 +77,8 @@
             "type": "string"
           },
           "results_per_page": {
-            "description": "one number: 25 50 or 100 (default 25)",
-            "enum": [
-              25,
-              50,
-              100
-            ],
+            "description": "page size, rounded up to the next of 25, 50 or 100. Requests above 100 are served as 100. Default 25",
+            "minimum": 1,
             "type": "integer"
           },
           "search_in": {

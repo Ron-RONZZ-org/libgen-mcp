@@ -150,7 +150,8 @@ Cada resultado se devuelve por dos canales: la salida JSON estructurada que se d
 		`isbn`. Omítelo para coincidir con todos los campos.
 	</Fragment>
 	<Fragment slot="results_per_page">
-		Resultados por página: `25`, `50` o `100`. Por defecto `25`.
+		Resultados por página: `25`, `50` o `100`. Un valor entre tamaños se redondea
+		hacia arriba al siguiente tamaño aceptado, y todo lo que supere 100 se sirve como 100. Por defecto `25`.
 	</Fragment>
 	<Fragment slot="page">
 		Página de resultados, empezando en `1`. Por defecto `1`.
@@ -213,7 +214,7 @@ Cualquier resultado fuera del rango se descarta, lo encuentre el lado que lo enc
 
 ### Errores
 
-La entrada inválida se rechaza antes de cualquier llamada de red: un `query` vacío, un `topic`, `search_in` u `order` desconocido, un `results_per_page` distinto de 25/50/100, un `order_mode` distinto de `asc`/`desc`, o un año fuera de 1000 a 2100 o un `year_from` posterior a `year_to`. Los problemas de conectividad y de mirror aparecen como se describe en [Solución de problemas](/libgen-mcp/es/troubleshooting/).
+La entrada inválida se rechaza antes de cualquier llamada de red: un `query` vacío, un `topic`, `search_in` u `order` desconocido, un `results_per_page` no positivo, un `order_mode` distinto de `asc`/`desc`, o un año fuera de 1000 a 2100 o un `year_from` posterior a `year_to`. Un `results_per_page` entre tamaños aceptados se redondea hacia arriba en lugar de rechazarse. Los problemas de conectividad y de mirror aparecen como se describe en [Solución de problemas](/libgen-mcp/es/troubleshooting/).
 
 ### Descubrimiento de acceso abierto
 
@@ -657,7 +658,7 @@ Por dentro, la pregunta viaja de vuelta en el resultado de la herramienta y el c
 
 Por eso `LIBGEN_MCP_SERVER_FETCH` decide si la herramienta existe siquiera. Está **desactivada** por defecto en un despliegue remoto (`--http`, un socket unix o `LIBGEN_MCP_REMOTE_DOWNLOADS=1`) y **activada** en un servidor local por stdio, donde la conexión y el disco son tuyos. Con la opción desactivada, `read` **no se registra**: no aparece en `tools/list` y no se puede llamar. Está ausente en lugar de presente-y-fallando para que un modelo no gaste nunca un turno en descubrir el mismo rechazo.
 
-Qué hacer en su lugar en un despliegue así: llama a `download`, que devuelve un enlace directo, descarga ese enlace con tu propia herramienta HTTP y lee el archivo en local. `search` y `get_details` no se ven afectados, y la resolución de enlaces de `download` tampoco — solo el cuerpo del archivo se queda de tu lado de la conexión. Un operador que pueda asumir el coste de salida puede fijar `LIBGEN_MCP_SERVER_FETCH=1` y recuperar `read`. Consulta [Configuración](/libgen-mcp/es/configuration/#libgen_mcp_server_fetch).
+Qué hacer en su lugar en un despliegue así: llama a `download`, que devuelve un enlace directo, descarga ese enlace con tu propia herramienta HTTP y lee el archivo en local. `search` y `get_details` no se ven afectados, y la resolución de enlaces de `download` tampoco — solo el cuerpo del archivo se queda de tu lado de la conexión. Un operador que pueda asumir el coste de salida puede fijar `LIBGEN_MCP_SERVER_FETCH=1` y recuperar `read`. En un servidor alojado que guarda archivos, `read` consume solo el archivo que `download` ya guardó: acepta la `path` absoluta que devolvió `download` (confinada al directorio de descargas) y no ofrece `md5`/`doi`; el manejador los rechaza indicando que hay que llamar primero a `download`. Consulta [Configuración](/libgen-mcp/es/configuration/#libgen_mcp_server_fetch).
 
 ### entrada de read
 

@@ -32,6 +32,16 @@ This repository is the ronzz.ORG fork of
   tried after `LIBGEN_MIRROR` and before the discovered list
   (`internal/config`, `internal/mirrors`). Used by book-search to keep known
   LibGen mirror hosts in the rotation on this host.
+- **Download-first read on a hosted saving server.** When the deployment is
+  remote and fetches files (`LIBGEN_MCP_SERVER_FETCH=1`, the book-search
+  container), `read` does not fetch upstream itself: its schema offers only the
+  absolute `path` `download` saved, confined to the download directory, and the
+  handler refuses `md5`/`doi` with a message pointing at `download` first. The
+  handshake instructions and the read tool description say so. Local stdio servers keep
+  the upstream read (md5/doi fetch, full local path roots).
+- **`results_per_page` rounds up.** The search schema accepts any positive
+  integer; the handler rounds it up to the next catalog page size (25, 50 or
+  100) instead of rejecting it.
 - **CI:** `.github/workflows` keeps only `image.yml` — arm64 build, binary + HTTP
   boot smokes, and `mcp-deploy book-search` auto-deploy. Upstream's CI/release
   workflows were removed from the fork.

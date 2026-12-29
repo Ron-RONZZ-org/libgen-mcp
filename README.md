@@ -116,7 +116,7 @@ Queries the primary catalog (Library Genesis) and, when the `extra_sources` poli
 | `query`            | string   | yes      | Search text.                                                                                                                                                                                                                                                                                                                                                             |
 | `topics`           | string[] | no       | Collections to search: `nonfiction`, `fiction`, `articles`, `magazines`, `comics`, `standards`, `fiction_rus`. Omit for all.                                                                                                                                                                                                                                             |
 | `search_in`        | string[] | no       | Fields to match: `title`, `author`, `series`, `year`, `publisher`, `isbn`. Omit for all.                                                                                                                                                                                                                                                                                 |
-| `results_per_page` | int      | no       | Results per page: `25`, `50`, or `100` (default `25`).                                                                                                                                                                                                                                                                                                                   |
+| `results_per_page` | int      | no       | Results per page: `25`, `50`, or `100` (default `25`). A value between sizes is rounded up to the next accepted size, and above 100 is served as 100.                                                                                                                                                                                                                    |
 | `page`             | int      | no       | Result page, starting at `1`.                                                                                                                                                                                                                                                                                                                                            |
 | `order`            | string   | no       | Sort by: `id`, `time_added`, `title`, `author`, `year`, `size`.                                                                                                                                                                                                                                                                                                          |
 | `order_mode`       | string   | no       | `asc` or `desc`.                                                                                                                                                                                                                                                                                                                                                         |
@@ -316,14 +316,14 @@ by registering the tools and prompts for real and walking the tree, and
 | Discovery providers      |    10 |
 | `LIBGEN_MCP_*` variables |    60 |
 | Go packages              |    56 |
-| Test files               |   298 |
+| Test files               |   299 |
 
 | Test surface         | Files |
 | -------------------- | ----: |
 | unit (internal)      |   135 |
 | unit (cmd)           |   105 |
 | HTTP end-to-end      |    34 |
-| stdio end-to-end     |    11 |
+| stdio end-to-end     |    12 |
 | collector acceptance |     7 |
 | live end-to-end      |     6 |
 <!-- END STATS -->

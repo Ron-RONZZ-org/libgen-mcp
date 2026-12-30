@@ -788,7 +788,7 @@ func TestDownloadFailureSendsNoStructuredContent(t *testing.T) {
 // rendered document would have severed it.
 func TestDownloadFailureErrorUnwrapsTheChainError(t *testing.T) {
 	cause := fmt.Errorf("source scihub: %w", libgen.ErrSourceUnavailable)
-	_, out, err := downloadFailure(libgen.Item{DOI: "10.1/x"}, cause, config.ExtraSourcesAuto)
+	_, out, err := downloadFailure(libgen.Item{DOI: "10.1/x"}, cause, config.ExtraSourcesAuto, []string{"unpaywall"})
 	if err == nil {
 		t.Fatal("downloadFailure must return a Go error")
 	}
@@ -824,7 +824,7 @@ func contentText(res *mcp.CallToolResult) string {
 func TestDownloadFailureSteps_PinnedSourceVersusExhaustedChain(t *testing.T) {
 	chainErr := errors.New("source unpaywall: mirror returned an HTML page instead of the file")
 
-	pinned := strings.Join(downloadFailureSteps(libgen.Item{DOI: "10.1/x", Source: "unpaywall"}, chainErr, config.ExtraSourcesAuto), "\n")
+	pinned := strings.Join(downloadFailureSteps(libgen.Item{DOI: "10.1/x", Source: "unpaywall"}, chainErr, config.ExtraSourcesAuto, []string{"unpaywall"}), "\n")
 	if !strings.Contains(pinned, "NO source field") {
 		t.Errorf("a pinned failure must tell the model to drop the pin; got %q", pinned)
 	}
@@ -832,7 +832,7 @@ func TestDownloadFailureSteps_PinnedSourceVersusExhaustedChain(t *testing.T) {
 		t.Errorf("a pinned failure must warn against walking the sources by hand; got %q", pinned)
 	}
 
-	exhausted := strings.Join(downloadFailureSteps(libgen.Item{DOI: "10.1/x"}, chainErr, config.ExtraSourcesAuto), "\n")
+	exhausted := strings.Join(downloadFailureSteps(libgen.Item{DOI: "10.1/x"}, chainErr, config.ExtraSourcesAuto, []string{"unpaywall"}), "\n")
 	if strings.Contains(exhausted, "NO source field") {
 		t.Errorf("an exhausted chain must not repeat the drop-the-pin advice; got %q", exhausted)
 	}
@@ -869,7 +869,7 @@ func TestDownloadFailureSteps_ByIdentifier(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := strings.Join(downloadFailureSteps(tc.item, errors.New("boom"), config.ExtraSourcesAuto), "\n")
+			got := strings.Join(downloadFailureSteps(tc.item, errors.New("boom"), config.ExtraSourcesAuto, []string{"unpaywall"}), "\n")
 			want := strings.ReplaceAll(tc.want, "\n", " ")
 			if !strings.Contains(got, want) {
 				t.Errorf("guidance for %s should mention %q; got %q", tc.name, want, got)
@@ -886,12 +886,12 @@ func TestDownloadFailureSteps_NeverPolicyDoesNotAdviseAnIgnoredArgument(t *testi
 	item := libgen.Item{DOI: "10.1/x"}
 	boom := errors.New("boom")
 
-	allowed := strings.Join(downloadFailureSteps(item, boom, config.ExtraSourcesAuto), "\n")
+	allowed := strings.Join(downloadFailureSteps(item, boom, config.ExtraSourcesAuto, []string{"unpaywall"}), "\n")
 	if !strings.Contains(allowed, `extra_sources="always"`) {
 		t.Errorf("a deployment that honors the argument should suggest it; got %q", allowed)
 	}
 
-	restricted := strings.Join(downloadFailureSteps(item, boom, config.ExtraSourcesNever), "\n")
+	restricted := strings.Join(downloadFailureSteps(item, boom, config.ExtraSourcesNever, []string{"unpaywall"}), "\n")
 	if strings.Contains(restricted, "extra_sources") {
 		t.Errorf("a never-policy deployment must not name an argument it ignores; got %q", restricted)
 	}
@@ -905,12 +905,89 @@ func TestDownloadFailureSteps_NeverPolicyDoesNotAdviseAnIgnoredArgument(t *testi
 // the item — says so, since only the first case is worth retrying.
 func TestDownloadFailureSteps_TransientSourceEarnsARetry(t *testing.T) {
 	transient := fmt.Errorf("source scihub: %w", libgen.ErrSourceUnavailable)
-	if got := strings.Join(downloadFailureSteps(libgen.Item{DOI: "10.1/x"}, transient, config.ExtraSourcesAuto), "\n"); !strings.Contains(got, "transient") {
+	if got := strings.Join(downloadFailureSteps(libgen.Item{DOI: "10.1/x"}, transient, config.ExtraSourcesAuto, []string{"scihub"}), "\n"); !strings.Contains(got, "transient") {
 		t.Errorf("an unavailable source should earn a retry suggestion; got %q", got)
 	}
 	settled := errors.New("source scihub: not indexed")
-	if got := strings.Join(downloadFailureSteps(libgen.Item{DOI: "10.1/x"}, settled, config.ExtraSourcesAuto), "\n"); strings.Contains(got, "transient") {
+	if got := strings.Join(downloadFailureSteps(libgen.Item{DOI: "10.1/x"}, settled, config.ExtraSourcesAuto, []string{"scihub"}), "\n"); strings.Contains(got, "transient") {
 		t.Errorf("a settled miss should not be described as transient; got %q", got)
+	}
+}
+
+// TestDownloadFailureSteps_ListsEachSourceOutcome verifies the failure guidance
+// names every source the chain tried and its classified outcome instead of a single
+// blanket sentence: a refusal, an unreachable host and a clean miss are different
+// facts.
+func TestDownloadFailureSteps_ListsEachSourceOutcome(t *testing.T) {
+	joined := errors.Join(
+		fmt.Errorf("source unpaywall: %w", libgen.ErrSourceUnavailable),
+		fmt.Errorf("source europepmc: %w", libgen.ErrSourceRefused),
+		fmt.Errorf("source openalex: %w", libgen.ErrNotIndexed),
+		errors.New("source oapen: 403"),
+	)
+	got := strings.Join(
+		downloadFailureSteps(
+			libgen.Item{DOI: "10.1/x"},
+			joined,
+			config.ExtraSourcesAuto,
+			[]string{"unpaywall", "openalex", "europepmc"},
+		),
+		"\n",
+	)
+	for _, want := range []string{
+		"unpaywall (unreachable)",
+		"europepmc (refused: anti-bot challenge or account refusal)",
+		"openalex (not held)",
+		"oapen (failed)",
+		"refused the request",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("failure guidance should contain %q; got:\n%s", want, got)
+		}
+	}
+}
+
+// TestDownloadFailureSteps_NamesMissingArticleProviders verifies that a DOI that
+// failed on a deployment with no article source enabled says so, and points at the
+// paper-search connection, instead of claiming the article is not obtainable at all.
+func TestDownloadFailureSteps_NamesMissingArticleProviders(t *testing.T) {
+	err := errors.New("source oapen: could not begin the download: oapen: \"10.1073/pnas.070039597\" returned HTTP 403")
+	got := strings.Join(
+		downloadFailureSteps(
+			libgen.Item{DOI: "10.1073/pnas.070039597"},
+			err,
+			config.ExtraSourcesAuto,
+			nil,
+		),
+		"\n",
+	)
+	for _, want := range []string{
+		"no article (DOI) download source enabled",
+		"oapen (failed)",
+		"paper-search connection",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing article-provider guidance should contain %q; got:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "Every download source that can serve this identifier") {
+		t.Errorf("guidance must not claim every capable source was tried when no article source is enabled; got:\n%s", got)
+	}
+	if !strings.Contains(got, "Every enabled download source") {
+		t.Errorf("guidance should scope the exhaustion claim to the enabled sources; got:\n%s", got)
+	}
+
+	withArticles := strings.Join(
+		downloadFailureSteps(
+			libgen.Item{DOI: "10.1/x"},
+			err,
+			config.ExtraSourcesAuto,
+			[]string{"unpaywall"},
+		),
+		"\n",
+	)
+	if strings.Contains(withArticles, "no article (DOI) download source enabled") {
+		t.Errorf("the missing-provider note must not appear when an article source is enabled; got:\n%s", withArticles)
 	}
 }
 

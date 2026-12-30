@@ -1214,8 +1214,8 @@ func (e *downloadFailureError) Unwrap() error { return e.cause }
 // on the SDK to discard a value the handler should not have built.
 //
 // The three-value signature is kept so the call sites read like every other return.
-func downloadFailure(item libgen.Item, err error, policy config.ExtraSourcesMode) (*mcp.CallToolResult, DownloadOutput, error) {
-	steps := downloadFailureSteps(item, err, policy)
+func downloadFailure(item libgen.Item, err error, policy config.ExtraSourcesMode, articleSources []string) (*mcp.CallToolResult, DownloadOutput, error) {
+	steps := downloadFailureSteps(item, err, policy, articleSources)
 	var b strings.Builder
 	b.WriteString("Download failed — no file was saved.\n\n")
 	// The message is assembled from third-party text (a mirror's own words), so it
@@ -1232,7 +1232,7 @@ func downloadFailure(item libgen.Item, err error, policy config.ExtraSourcesMode
 // situations and get opposite advice: the first has an untried chain behind it and
 // the fix is one call away, while the second has nothing left to pin and re-running
 // it with a source can only make things worse.
-func downloadFailureSteps(item libgen.Item, err error, policy config.ExtraSourcesMode) []string {
+func downloadFailureSteps(item libgen.Item, err error, policy config.ExtraSourcesMode, articleSources []string) []string {
 	var steps []string
 	if src := strings.TrimSpace(item.Source); src != "" {
 		steps = append(steps, fmt.Sprintf("This call pinned source=%q, so ONLY that source was tried and this failure says "+
@@ -1240,9 +1240,24 @@ func downloadFailureSteps(item libgen.Item, err error, policy config.ExtraSource
 			"tries every source that can serve it and fails over automatically. Do not try the remaining sources one at a "+
 			"time by hand.", src))
 	} else {
-		steps = append(steps, "Every download source that can serve this identifier was already tried and each one failed, "+
-			"so there is nothing left to pin: do not retry this with a source field, and do not repeat the identical call.",
-			retryIdentifierStep(item, policy))
+		if outcomes := sourceOutcomeLines(err); len(outcomes) > 0 {
+			steps = append(steps, "Sources tried and their outcomes: "+strings.Join(outcomes, "; ")+".")
+		}
+		steps = append(steps, "Every enabled download source that can serve this identifier was already tried and each one "+
+			"failed, so there is nothing left to pin: do not retry this with a source field, and do not repeat the "+
+			"identical call.",
+			retryIdentifierStep(item, policy, articleSources))
+	}
+	if item.DOI != "" && len(articleSources) == 0 {
+		steps = append(steps, "This deployment has no article (DOI) download source enabled (LIBGEN_MCP_SOURCES): a DOI "+
+			"could only be offered to the sources that hold books, which normally answer 403 for an article DOI. Enable "+
+			"an article source (unpaywall, openalex, europepmc, ...) or fetch the article through the paper-search "+
+			"connection (download_with_fallback, or download_url for a public PDF URL).")
+	}
+	if errors.Is(err, libgen.ErrSourceRefused) {
+		steps = append(steps, "At least one source refused the request (anti-bot challenge or account refusal) rather than "+
+			"answering that it does not hold the item, so the item may well be there and served once the refusal lifts. "+
+			"Do not retry immediately.")
 	}
 	if errors.Is(err, libgen.ErrSourceUnavailable) {
 		steps = append(steps, "At least one source was unreachable rather than answering that it does not hold the item, "+
@@ -1252,6 +1267,64 @@ func downloadFailureSteps(item libgen.Item, err error, policy config.ExtraSource
 		"as if it were the file, and never state or imply that anything was saved.")
 }
 
+// sourceOutcomeLines summarises the per-source failures inside the chain's joined
+// error: one "<source> (<outcome>)" entry per "source <name>: ..." error, classified
+// with the source-error taxonomy so a refusal (anti-bot challenge, account refusal),
+// an unreachable host and a clean miss read differently from a plain failure.
+//
+// The chain joins one "source <name>: <err>" error per attempted source
+// (Client.DownloadItem), so the names and their classifications are already in the
+// error; no extra plumbing through the handler is needed to report them.
+func sourceOutcomeLines(err error) []string {
+	var lines []string
+	seen := make(map[string]bool)
+	var walk func(error)
+	walk = func(e error) {
+		if e == nil {
+			return
+		}
+		if joined, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, child := range joined.Unwrap() {
+				walk(child)
+			}
+			return
+		}
+		msg := e.Error()
+		const prefix = "source "
+		if !strings.HasPrefix(msg, prefix) {
+			return
+		}
+		name, _, found := strings.Cut(strings.TrimPrefix(msg, prefix), ":")
+		if !found {
+			return
+		}
+		name = strings.TrimSpace(name)
+		if name == "" || strings.ContainsAny(name, " \n\t") || seen[name] {
+			return
+		}
+		seen[name] = true
+		lines = append(lines, fmt.Sprintf("%s (%s)", name, sourceOutcome(e)))
+	}
+	walk(err)
+	return lines
+}
+
+// sourceOutcome names how a source failed in the taxonomy libgen already tags:
+// a refusal no retry can change, an unreachable source, a clean miss, or anything
+// else the source itself reported.
+func sourceOutcome(err error) string {
+	switch {
+	case errors.Is(err, libgen.ErrSourceRefused):
+		return "refused: anti-bot challenge or account refusal"
+	case errors.Is(err, libgen.ErrSourceUnavailable):
+		return "unreachable"
+	case errors.Is(err, libgen.ErrNotIndexed):
+		return "not held"
+	default:
+		return "failed"
+	}
+}
+
 // retryIdentifierStep names the check worth making once the whole chain has failed,
 // which differs by identifier: an article is most often a wrong or unindexed DOI,
 // while a book usually has another copy under a different md5.
@@ -1259,12 +1332,17 @@ func downloadFailureSteps(item libgen.Item, err error, policy config.ExtraSource
 // policy is the deployment's extra_sources setting, for the same reason
 // emptySearchEscalationStep takes it: a server that will discard the argument must
 // not be the one recommending it.
-func retryIdentifierStep(item libgen.Item, policy config.ExtraSourcesMode) string {
+func retryIdentifierStep(item libgen.Item, policy config.ExtraSourcesMode, articleSources []string) string {
 	switch {
 	case item.DOI != "":
+		if len(articleSources) == 0 {
+			return fmt.Sprintf("Confirm the identifier resolves at all by calling get_details with {\"doi\":%q}; if no record "+
+				"comes back the doi is wrong, not the download. No article (DOI) source is enabled on this deployment, so "+
+				"this chain could not have served the article — %s", item.DOI, searchWiderClause(policy))
+		}
 		return fmt.Sprintf("Confirm the identifier resolves at all by calling get_details with {\"doi\":%q}; if no record "+
-			"comes back the doi is wrong, not the download. If it is right, the article is simply not obtainable from any "+
-			"configured source — %s", item.DOI, searchWiderClause(policy))
+			"comes back the doi is wrong, not the download. If it is right, none of the enabled article sources (%s) holds "+
+			"it — %s", item.DOI, strings.Join(articleSources, ", "), searchWiderClause(policy))
 	case item.MD5 != "":
 		return fmt.Sprintf("Call search again for the same work and download a different copy: another edition or scan of "+
 			"the same book carries a different md5 and is served by a different file. Only retry {\"md5\":%q} unchanged if "+
@@ -2348,7 +2426,8 @@ func localDownload(ctx context.Context, req *mcp.CallToolRequest, d *downloadCal
 	}
 	res, err := d.client.DownloadItem(ctx, d.item, dir, d.in.Filename, progressNotifier(ctx, req))
 	if err != nil {
-		return downloadFailure(d.item, err, d.cfg.ExtraSources)
+		_, articleSources := d.client.EnabledSourceNames()
+		return downloadFailure(d.item, err, d.cfg.ExtraSources, articleSources)
 	}
 	redactUnaskedAccount(res, d.in)
 	out := DownloadOutput{NextSteps: downloadNextSteps(*res), DownloadResult: *res}
@@ -2378,7 +2457,8 @@ func redactUnaskedAccount(res *libgen.DownloadResult, in DownloadInput) {
 func resolveDownload(ctx context.Context, c *libgen.Client, item libgen.Item, filename string, policy config.ExtraSourcesMode) (*mcp.CallToolResult, DownloadOutput, error) {
 	r, err := c.ResolveLink(ctx, item)
 	if err != nil {
-		return downloadFailure(item, err, policy)
+		_, articleSources := c.EnabledSourceNames()
+		return downloadFailure(item, err, policy, articleSources)
 	}
 	link := ResolvedLink{
 		URL:       r.URL,
